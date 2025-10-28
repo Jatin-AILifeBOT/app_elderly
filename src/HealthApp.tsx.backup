@@ -1,0 +1,3087 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+
+// Define types
+interface User {
+  name: string;
+  age: number;
+  preferredLanguage: 'en' | 'hi';
+  medicalConditions: string[];
+  allergies: string[];
+  emergencyContact: {
+    name: string;
+    relation: string;
+    phone: string;
+  };
+  doctorInfo: {
+    name: string;
+    phone: string;
+    lastVisit: Date;
+  };
+}
+
+interface ChatContext {
+  conversationHistory: string[];
+  lastMoodCheck: Date | null;
+  missedMedications: string[];
+  recentConcerns: string[];
+}
+
+interface VoiceSettings {
+  isVoiceInputEnabled: boolean;
+  isVoiceOutputEnabled: boolean;
+  voiceRate: number;
+  voicePitch: number;
+}
+
+interface Meal {
+  id: string;
+  name: string;
+  nameHi: string;
+  time: string;
+  description: string;
+  descriptionHi: string;
+  calories?: number;
+  completed: boolean;
+  customizable: boolean;
+}
+
+interface Medication {
+  id: string;
+  name: string;
+  dosage: string;
+  frequency: 'once_daily' | 'twice_daily' | 'thrice_daily' | 'weekly' | 'as_needed';
+  timings: string[];
+  taken: boolean[];
+  category: 'diabetes' | 'hypertension' | 'arthritis' | 'vitamin' | 'other';
+  instructions: string;
+  instructionsHi: string;
+  isInsulin: boolean;
+  sideEffects?: string[];
+}
+
+interface ChatMessage {
+  id: string;
+  text: string;
+  sender: 'user' | 'bot' | 'system';
+  timestamp: Date;
+  sentiment?: 'positive' | 'negative' | 'neutral' | 'anxious' | 'confused';
+  intent?: string;
+  actionTriggered?: string;
+}
+
+interface HealthStat {
+  id: string;
+  type: 'bp_systolic' | 'bp_diastolic' | 'glucose_fasting' | 'glucose_post_meal' | 'hba1c' | 'cholesterol_ldl' | 'cholesterol_hdl' | 'triglycerides' | 'weight' | 'bmi' | 'waist' | 'spo2' | 'heart_rate' | 'temperature';
+  value: string;
+  date: Date;
+  time: string;
+  status: 'normal' | 'high' | 'low' | 'critical';
+  unit: string;
+  notes?: string;
+}
+
+interface Appointment {
+  id: string;
+  type: 'doctor' | 'lab_test' | 'specialist';
+  title: string;
+  titleHi: string;
+  doctorName: string;
+  specialization?: string;
+  date: Date;
+  time: string;
+  location: string;
+  notes?: string;
+  reminder: boolean;
+  completed: boolean;
+}
+
+interface Caregiver {
+  id: string;
+  name: string;
+  relationship: string;
+  relationshipHi: string;
+  phone: string;
+  email?: string;
+  priority: 'primary' | 'secondary' | 'emergency';
+  available24x7: boolean;
+  address?: string;
+}
+
+// Chat Component - Defined outside to prevent re-renders
+interface ChatComponentProps {
+  isOpen: boolean;
+  onClose: () => void;
+  messages: ChatMessage[];
+  input: string;
+  onInputChange: (value: string) => void;
+  onSendMessage: () => void;
+  userLanguage: 'en' | 'hi';
+  messagesEndRef: React.RefObject<HTMLDivElement | null>;
+  voiceSettings: VoiceSettings;
+  onVoiceSettingsChange: (settings: VoiceSettings) => void;
+  isListening: boolean;
+  onStartListening: () => void;
+  onStopListening: () => void;
+}
+
+const ChatComponent: React.FC<ChatComponentProps> = ({
+  isOpen,
+  onClose,
+  messages,
+  input,
+  onInputChange,
+  onSendMessage,
+  userLanguage,
+  messagesEndRef,
+  voiceSettings,
+  onVoiceSettingsChange,
+  isListening,
+  onStartListening,
+  onStopListening
+}) => {
+  const handleKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      onSendMessage();
+    }
+  };
+
+  // Text-to-speech function
+  const speakMessage = (text: string) => {
+    if (voiceSettings.isVoiceOutputEnabled && 'speechSynthesis' in window) {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = userLanguage === 'hi' ? 'hi-IN' : 'en-US';
+      utterance.rate = voiceSettings.voiceRate;
+      utterance.pitch = voiceSettings.voicePitch;
+      speechSynthesis.speak(utterance);
+    }
+  };
+
+  // Auto-speak bot messages
+  React.useEffect(() => {
+    const lastMessage = messages[messages.length - 1];
+    if (lastMessage && lastMessage.sender === 'bot') {
+      speakMessage(lastMessage.text);
+    }
+  }, [messages, voiceSettings.isVoiceOutputEnabled]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div 
+      style={{ 
+        position: 'fixed', 
+        bottom: '20px', 
+        right: '20px', 
+        width: '350px', 
+        height: '400px',
+        background: 'white', 
+        borderRadius: '15px', 
+        boxShadow: '0 8px 32px rgba(0,0,0,0.15)',
+        border: '2px solid #e5e7eb',
+        display: 'flex',
+        flexDirection: 'column',
+        zIndex: 1000
+      }}
+    >
+      {/* Chat Header */}
+      <div style={{ background: 'linear-gradient(135deg, #4f46e5, #7c3aed)', color: 'white', padding: '15px', borderRadius: '13px 13px 0 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ fontSize: '24px' }}>💜</div>
+          <div>
+            <div style={{ fontWeight: 'bold', fontSize: '16px' }}>
+              {userLanguage === 'hi' ? 'आशा - आपकी AI सहायक' : 'Asha - Your AI Companion'}
+            </div>
+            <div style={{ fontSize: '12px', opacity: 0.8 }}>
+              {userLanguage === 'hi' ? 'हमेशा आपके साथ' : 'Always here for you'}
+            </div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          {/* Voice Settings */}
+          <button
+            onClick={() => onVoiceSettingsChange({ ...voiceSettings, isVoiceOutputEnabled: !voiceSettings.isVoiceOutputEnabled })}
+            style={{ 
+              background: voiceSettings.isVoiceOutputEnabled ? '#22c55e' : 'transparent', 
+              border: '1px solid rgba(255,255,255,0.3)', 
+              color: 'white', 
+              borderRadius: '6px',
+              padding: '4px 8px',
+              cursor: 'pointer',
+              fontSize: '14px'
+            }}
+            title={userLanguage === 'hi' ? 'आवाज़ चालू/बंद करें' : 'Toggle Voice Output'}
+          >
+            {voiceSettings.isVoiceOutputEnabled ? '🔊' : '🔇'}
+          </button>
+          <button 
+            onClick={onClose}
+            style={{ background: 'transparent', border: 'none', color: 'white', fontSize: '18px', cursor: 'pointer' }}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
+      {/* Chat Messages */}
+      <div style={{ flex: 1, padding: '15px', overflowY: 'auto', maxHeight: '280px' }}>
+        {messages.length === 0 && (
+          <div style={{ textAlign: 'center', padding: '20px', color: '#6b7280' }}>
+            <div style={{ fontSize: '48px', marginBottom: '15px' }}>💜</div>
+            <h3 style={{ color: '#4f46e5', fontWeight: 'bold', marginBottom: '10px' }}>
+              {userLanguage === 'hi' ? 'नमस्ते, मैं आशा हूं!' : 'Hello, I\'m Asha!'}
+            </h3>
+            <p style={{ fontSize: '15px', lineHeight: '1.5' }}>
+              {userLanguage === 'hi' 
+                ? 'मैं आपकी व्यक्तिगत स्वास्थ्य सहायक हूं। मुझे आपकी सभी दवाइयों, स्वास्थ्य की स्थिति और दिनचर्या के बारे में पता है। मैं यहां आपकी देखभाल के लिए हूं।'
+                : "I'm your personal health companion. I know all about your medications, health conditions, and daily routine. I'm here to take care of you."}
+            </p>
+            <div style={{ marginTop: '15px', padding: '10px', background: '#f0f9ff', borderRadius: '8px', border: '1px solid #bfdbfe' }}>
+              <small style={{ color: '#1e40af', fontWeight: 'bold' }}>
+                {userLanguage === 'hi' ? '💡 टिप: मुझसे कुछ भी पूछ सकते हैं!' : '💡 Tip: Ask me anything about your health!'}
+              </small>
+            </div>
+          </div>
+        )}
+        
+        {messages.map(message => (
+          <div 
+            key={message.id} 
+            style={{ 
+              marginBottom: '10px', 
+              display: 'flex', 
+              justifyContent: message.sender === 'user' ? 'flex-end' : 'flex-start' 
+            }}
+          >
+            <div 
+              style={{ 
+                background: message.sender === 'user' ? 'linear-gradient(135deg, #2563eb, #1d4ed8)' : 
+                          message.sender === 'bot' ? 'linear-gradient(135deg, #f8fafc, #e2e8f0)' :
+                          'linear-gradient(135deg, #fef3c7, #fde68a)',
+                color: message.sender === 'user' ? 'white' : '#1f2937',
+                padding: '12px 16px',
+                borderRadius: '16px',
+                maxWidth: '85%',
+                fontSize: '15px',
+                lineHeight: '1.4',
+                border: message.sender === 'bot' ? '2px solid #e5e7eb' : 
+                        message.sender === 'system' ? '2px solid #fbbf24' : 'none',
+                boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+              }}
+            >
+              {message.sender === 'bot' && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
+                  <div style={{ fontSize: '16px' }}>💜</div>
+                  <strong style={{ color: '#4f46e5', fontSize: '12px' }}>
+                    {userLanguage === 'hi' ? 'आशा' : 'Asha'}
+                  </strong>
+                  {message.sentiment && (
+                    <span style={{ 
+                      fontSize: '12px', 
+                      background: '#e0e7ff', 
+                      color: '#4338ca', 
+                      padding: '2px 6px', 
+                      borderRadius: '6px',
+                      fontWeight: 'bold'
+                    }}>
+                      {message.sentiment === 'anxious' ? '😰' : 
+                       message.sentiment === 'positive' ? '😊' :
+                       message.sentiment === 'negative' ? '😔' :
+                       message.sentiment === 'confused' ? '🤔' : '😐'}
+                    </span>
+                  )}
+                </div>
+              )}
+              {message.text}
+              {message.actionTriggered && (
+                <div style={{ 
+                  marginTop: '8px', 
+                  padding: '6px 10px', 
+                  background: '#dcfce7', 
+                  color: '#166534',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 'bold',
+                  border: '1px solid #bbf7d0'
+                }}>
+                  ✅ {userLanguage === 'hi' ? 'कार्य पूर्ण' : 'Action Completed'}: {message.actionTriggered}
+                </div>
+              )}
+              <div style={{ fontSize: '11px', opacity: 0.7, marginTop: '6px' }}>
+                {message.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </div>
+            </div>
+          </div>
+        ))}
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Chat Input */}
+      <div style={{ padding: '15px', borderTop: '1px solid #e5e7eb' }}>
+        {/* Voice controls */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              onClick={() => onVoiceSettingsChange({ ...voiceSettings, isVoiceInputEnabled: !voiceSettings.isVoiceInputEnabled })}
+              style={{
+                background: voiceSettings.isVoiceInputEnabled ? '#22c55e' : '#e5e7eb',
+                color: voiceSettings.isVoiceInputEnabled ? 'white' : '#6b7280',
+                border: 'none',
+                borderRadius: '6px',
+                padding: '6px 10px',
+                cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: 'bold'
+              }}
+              title={userLanguage === 'hi' ? 'आवाज़ इनपुट' : 'Voice Input'}
+            >
+              🎤
+            </button>
+            <button
+              onClick={() => onVoiceSettingsChange({ ...voiceSettings, isVoiceOutputEnabled: !voiceSettings.isVoiceOutputEnabled })}
+              style={{
+                background: voiceSettings.isVoiceOutputEnabled ? '#22c55e' : '#e5e7eb',
+                color: voiceSettings.isVoiceOutputEnabled ? 'white' : '#6b7280',
+                border: 'none',
+                borderRadius: '6px',
+                padding: '6px 10px',
+                cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: 'bold'
+              }}
+              title={userLanguage === 'hi' ? 'आवाज़ आउटपुट' : 'Voice Output'}
+            >
+              {voiceSettings.isVoiceOutputEnabled ? '🔊' : '🔇'}
+            </button>
+          </div>
+          <small style={{ color: '#6b7280', fontSize: '11px' }}>
+            {userLanguage === 'hi' ? 'आशा - आपकी AI सहायक' : 'Asha - Your AI Companion'}
+          </small>
+        </div>
+        
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => onInputChange(e.target.value)}
+            onKeyPress={handleKeyPress}
+            placeholder={userLanguage === 'hi' ? 'मुझसे कुछ भी पूछें...' : 'Ask me anything...'}
+            style={{
+              flex: 1,
+              padding: '12px',
+              border: '2px solid #d1d5db',
+              borderRadius: '10px',
+              fontSize: '16px',
+              outline: 'none',
+              background: isListening ? '#fef3c7' : 'white'
+            }}
+            autoComplete="off"
+            autoFocus
+          />
+          
+          {/* Voice Input Button */}
+          {voiceSettings.isVoiceInputEnabled && (
+            <button
+              onClick={isListening ? onStopListening : onStartListening}
+              style={{
+                background: isListening ? '#ef4444' : '#22c55e',
+                color: 'white',
+                border: 'none',
+                borderRadius: '10px',
+                padding: '12px',
+                cursor: 'pointer',
+                fontSize: '16px',
+                minWidth: '50px',
+                boxShadow: isListening ? '0 0 10px rgba(239, 68, 68, 0.5)' : 'none'
+              }}
+              title={userLanguage === 'hi' ? (isListening ? 'रुकें' : 'बोलें') : (isListening ? 'Stop' : 'Speak')}
+            >
+              {isListening ? '⏹️' : '🎤'}
+            </button>
+          )}
+          
+          <button
+            onClick={onSendMessage}
+            style={{
+              background: 'linear-gradient(135deg, #4f46e5, #7c3aed)',
+              color: 'white',
+              border: 'none',
+              borderRadius: '10px',
+              padding: '12px 16px',
+              cursor: 'pointer',
+              fontSize: '16px',
+              fontWeight: 'bold'
+            }}
+          >
+            📤
+          </button>
+        </div>
+        
+        {isListening && (
+          <div style={{ 
+            marginTop: '8px', 
+            textAlign: 'center', 
+            color: '#ef4444', 
+            fontSize: '12px',
+            fontWeight: 'bold',
+            animation: 'pulse 1s infinite'
+          }}>
+            {userLanguage === 'hi' ? '🎤 सुन रहा हूं...' : '🎤 Listening...'}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const HealthApp: React.FC = () => {
+  // State management
+  const [currentPage, setCurrentPage] = useState('home');
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [showEmergencyConfirm, setShowEmergencyConfirm] = useState(false);
+  const [healthStats, setHealthStats] = useState<HealthStat[]>([]);
+  const [currentMood, setCurrentMood] = useState<string>('');
+  const [medications, setMedications] = useState<Medication[]>([]);
+  const [meals, setMeals] = useState<Meal[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [caregivers, setCaregivers] = useState<Caregiver[]>([]);
+  const [chatContext, setChatContext] = useState<ChatContext>({
+    conversationHistory: [],
+    lastMoodCheck: null,
+    missedMedications: [],
+    recentConcerns: []
+  });
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>({
+    isVoiceInputEnabled: false,
+    isVoiceOutputEnabled: true,
+    voiceRate: 0.9,
+    voicePitch: 1.0
+  });
+  const [isListening, setIsListening] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const recognitionRef = useRef<any>(null);
+
+  // Memoized user data with comprehensive patient information
+  const user: User = useMemo(() => ({
+    name: 'Mrs. Sharma',
+    age: 68,
+    preferredLanguage: 'en',
+    medicalConditions: ['Type 2 Diabetes', 'Hypertension', 'Osteoarthritis'],
+    allergies: ['Penicillin', 'Shellfish'],
+    emergencyContact: {
+      name: 'Rajesh Sharma',
+      relation: 'Son',
+      phone: '+91-9876543211'
+    },
+    doctorInfo: {
+      name: 'Dr. Priya Singh',
+      phone: '+91-9876543212',
+      lastVisit: new Date('2024-08-15')
+    }
+  }), []);
+
+  // Initialize data and voice recognition
+  useEffect(() => {
+    // Initialize comprehensive medications with enhanced data
+    setMedications([
+      {
+        id: '1',
+        name: 'Metformin',
+        dosage: '500mg',
+        frequency: 'twice_daily',
+        timings: ['08:00', '20:00'],
+        taken: [false, false],
+        category: 'diabetes',
+        instructions: 'Take with food to reduce stomach upset',
+        instructionsHi: 'पेट की परेशानी से बचने के लिए खाने के साथ लें',
+        isInsulin: false,
+        sideEffects: ['Nausea', 'Diarrhea']
+      },
+      {
+        id: '2',
+        name: 'Insulin (Rapid-acting)',
+        dosage: '10 units',
+        frequency: 'thrice_daily',
+        timings: ['07:30', '12:30', '19:30'],
+        taken: [true, false, false],
+        category: 'diabetes',
+        instructions: 'Inject 15 minutes before meals',
+        instructionsHi: 'खाने से 15 मिनट पहले इंजेक्ट करें',
+        isInsulin: true,
+        sideEffects: ['Low blood sugar', 'Injection site reactions']
+      },
+      {
+        id: '3',
+        name: 'Amlodipine',
+        dosage: '5mg',
+        frequency: 'once_daily',
+        timings: ['09:00'],
+        taken: [false],
+        category: 'hypertension',
+        instructions: 'Take at the same time every day',
+        instructionsHi: 'हर दिन एक ही समय पर लें',
+        isInsulin: false,
+        sideEffects: ['Swelling', 'Dizziness']
+      },
+      {
+        id: '4',
+        name: 'Vitamin D3',
+        dosage: '1000 IU',
+        frequency: 'once_daily',
+        timings: ['20:00'],
+        taken: [false],
+        category: 'vitamin',
+        instructions: 'Take with evening meal',
+        instructionsHi: 'शाम के खाने के साथ लें',
+        isInsulin: false
+      }
+    ]);
+
+    // Initialize meals
+    setMeals([
+      {
+        id: '1',
+        name: 'Breakfast',
+        nameHi: 'नाश्ता',
+        time: '08:00',
+        description: 'Light breakfast with fruits and whole grains',
+        descriptionHi: 'फलों और साबुत अनाज के साथ हल्का नाश्ता',
+        calories: 300,
+        completed: false,
+        customizable: true
+      },
+      {
+        id: '2',
+        name: 'Morning Snack',
+        nameHi: 'सुबह का स्नैक',
+        time: '10:30',
+        description: 'Nuts or fresh fruit',
+        descriptionHi: 'नट्स या ताजे फल',
+        calories: 150,
+        completed: false,
+        customizable: true
+      },
+      {
+        id: '3',
+        name: 'Lunch',
+        nameHi: 'दोपहर का खाना',
+        time: '13:00',
+        description: 'Balanced meal with vegetables and protein',
+        descriptionHi: 'सब्जियों और प्रोटीन के साथ संतुलित भोजन',
+        calories: 450,
+        completed: false,
+        customizable: true
+      },
+      {
+        id: '4',
+        name: 'Evening Snack',
+        nameHi: 'शाम का स्नैक',
+        time: '16:30',
+        description: 'Light snack with tea',
+        descriptionHi: 'चाय के साथ हल्का स्नैक',
+        calories: 100,
+        completed: false,
+        customizable: true
+      },
+      {
+        id: '5',
+        name: 'Dinner',
+        nameHi: 'रात का खाना',
+        time: '19:00',
+        description: 'Light dinner with minimal carbs',
+        descriptionHi: 'कम कार्बोहाइड्रेट के साथ हल्का रात्रिभोज',
+        calories: 350,
+        completed: false,
+        customizable: true
+      }
+    ]);
+
+    // Initialize comprehensive health stats
+    const today = new Date();
+    const initialStats: HealthStat[] = [
+      { id: '1', type: 'bp_systolic', value: '120', date: today, time: '08:00', status: 'normal', unit: 'mmHg', notes: 'Morning reading' },
+      { id: '2', type: 'bp_diastolic', value: '80', date: today, time: '08:00', status: 'normal', unit: 'mmHg', notes: 'Morning reading' },
+      { id: '3', type: 'glucose_fasting', value: '95', date: today, time: '07:00', status: 'normal', unit: 'mg/dL', notes: 'Fasting glucose' },
+      { id: '4', type: 'weight', value: '65', date: today, time: '07:30', status: 'normal', unit: 'kg' },
+      { id: '5', type: 'heart_rate', value: '72', date: today, time: '08:00', status: 'normal', unit: 'bpm' },
+      { id: '6', type: 'spo2', value: '98', date: today, time: '08:00', status: 'normal', unit: '%' },
+      { id: '7', type: 'temperature', value: '98.6', date: today, time: '08:00', status: 'normal', unit: '°F' }
+    ];
+    setHealthStats(initialStats);
+
+    // Initialize appointments
+    const appointmentData: Appointment[] = [
+      {
+        id: '1',
+        type: 'doctor',
+        title: 'Routine Checkup with Dr. Priya Singh',
+        titleHi: 'डॉ. प्रिया सिंह के साथ नियमित जांच',
+        doctorName: 'Dr. Priya Singh',
+        specialization: 'General Physician',
+        date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days from now
+        time: '10:00',
+        location: 'Apollo Clinic, Sector 10',
+        notes: 'Bring all medication bottles and recent test reports',
+        reminder: true,
+        completed: false
+      },
+      {
+        id: '2',
+        type: 'lab_test',
+        title: 'HbA1c and Lipid Profile Test',
+        titleHi: 'HbA1c और लिपिड प्रोफाइल जांच',
+        doctorName: 'Lab Technician',
+        date: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000), // 14 days from now
+        time: '08:00',
+        location: 'Pathology Lab, Ground Floor',
+        notes: 'Fasting required - 12 hours before test',
+        reminder: true,
+        completed: false
+      },
+      {
+        id: '3',
+        type: 'specialist',
+        title: 'Endocrinologist Consultation',
+        titleHi: 'एंडोक्राइनोलॉजिस्ट से सलाह',
+        doctorName: 'Dr. Amit Kumar',
+        specialization: 'Endocrinologist',
+        date: new Date(Date.now() + 21 * 24 * 60 * 60 * 1000), // 21 days from now
+        time: '11:30',
+        location: 'Max Hospital, Diabetes Centre',
+        notes: 'Diabetes management review',
+        reminder: true,
+        completed: false
+      }
+    ];
+    setAppointments(appointmentData);
+
+    // Initialize caregivers
+    const caregiverData: Caregiver[] = [
+      {
+        id: '1',
+        name: 'Rajesh Sharma',
+        relationship: 'Son',
+        relationshipHi: 'बेटा',
+        phone: '+91-9876543211',
+        email: 'rajesh.sharma@email.com',
+        priority: 'primary',
+        available24x7: true,
+        address: 'Same building, Apartment 201'
+      },
+      {
+        id: '2',
+        name: 'Priya Sharma',
+        relationship: 'Daughter-in-law',
+        relationshipHi: 'बहू',
+        phone: '+91-9876543213',
+        email: 'priya.sharma@email.com',
+        priority: 'secondary',
+        available24x7: true,
+        address: 'Same building, Apartment 201'
+      },
+      {
+        id: '3',
+        name: 'Dr. Priya Singh',
+        relationship: 'Family Doctor',
+        relationshipHi: 'पारिवारिक डॉक्टर',
+        phone: '+91-9876543212',
+        email: 'dr.priyasingh@apollo.com',
+        priority: 'emergency',
+        available24x7: false,
+        address: 'Apollo Clinic, Sector 10'
+      },
+      {
+        id: '4',
+        name: 'Nurse Sunita',
+        relationship: 'Home Nurse',
+        relationshipHi: 'होम नर्स',
+        phone: '+91-9876543214',
+        priority: 'secondary',
+        available24x7: true,
+        address: 'Available for home visits'
+      }
+    ];
+    setCaregivers(caregiverData);
+
+    // Initialize speech recognition
+    if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+      const SpeechRecognition = (window as any).webkitSpeechRecognition || (window as any).SpeechRecognition;
+      recognitionRef.current = new SpeechRecognition();
+      recognitionRef.current.continuous = false;
+      recognitionRef.current.interimResults = false;
+      recognitionRef.current.lang = user.preferredLanguage === 'hi' ? 'hi-IN' : 'en-US';
+      
+      recognitionRef.current.onresult = (event: any) => {
+        const transcript = event.results[0][0].transcript;
+        setChatInput(transcript);
+        setIsListening(false);
+      };
+      
+      recognitionRef.current.onerror = () => {
+        setIsListening(false);
+      };
+      
+      recognitionRef.current.onend = () => {
+        setIsListening(false);
+      };
+    }
+
+    // Add welcome message from Asha
+    setTimeout(() => {
+      const welcomeMessage: ChatMessage = {
+        id: 'welcome',
+        text: user.preferredLanguage === 'hi'
+          ? `नमस्ते ${user.name} जी! मैं आशा हूं, आपकी व्यक्तिगत AI स्वास्थ्य सहायक। मुझे पता है कि आपको डायबिटीज और हाई ब्लड प्रेशर है। आज आपकी ${medications.filter(m => m.taken.some(t => !t)).length} दवाएं बाकी हैं। कैसा महसूस कर रहे हैं आज?`
+          : `Hello ${user.name}! I'm Asha, your personal AI health companion. I know about your diabetes and hypertension. You have ${medications.filter(m => m.taken.some(t => !t)).length} medications pending today. How are you feeling?`,
+        sender: 'bot',
+        timestamp: new Date(),
+        sentiment: 'positive',
+        intent: 'greeting'
+      };
+      setChatMessages([welcomeMessage]);
+    }, 500);
+  }, [user.preferredLanguage]);
+
+  // Get greeting based on time
+  const getGreeting = () => {
+    const hour = new Date().getHours();
+    if (user.preferredLanguage === 'hi') {
+      if (hour < 12) return 'सुप्रभात';
+      if (hour < 17) return 'नमस्ते';
+      return 'शुभ संध्या';
+    } else {
+      if (hour < 12) return 'Good morning';
+      if (hour < 17) return 'Good afternoon';
+      return 'Good evening';
+    }
+  };
+
+  // Voice recognition functions
+  const startListening = () => {
+    if (recognitionRef.current && voiceSettings.isVoiceInputEnabled) {
+      setIsListening(true);
+      recognitionRef.current.start();
+    }
+  };
+
+  const stopListening = () => {
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+    }
+  };
+
+  // Sentiment analysis function
+  const analyzeSentiment = (text: string): 'positive' | 'negative' | 'neutral' | 'anxious' | 'confused' => {
+    const lowerText = text.toLowerCase();
+    
+    // Anxious indicators
+    if (lowerText.includes('worried') || lowerText.includes('scared') || lowerText.includes('anxiety') || 
+        lowerText.includes('चिंता') || lowerText.includes('डर') || lowerText.includes('परेशान')) {
+      return 'anxious';
+    }
+    
+    // Confused indicators
+    if (lowerText.includes('confused') || lowerText.includes('don\'t understand') || lowerText.includes('help me') ||
+        lowerText.includes('समझ नहीं') || lowerText.includes('भ्रम') || lowerText.includes('क्या करूं')) {
+      return 'confused';
+    }
+    
+    // Positive indicators
+    if (lowerText.includes('good') || lowerText.includes('great') || lowerText.includes('happy') || lowerText.includes('fine') ||
+        lowerText.includes('अच्छा') || lowerText.includes('खुश') || lowerText.includes('बढ़िया')) {
+      return 'positive';
+    }
+    
+    // Negative indicators
+    if (lowerText.includes('bad') || lowerText.includes('pain') || lowerText.includes('sick') || lowerText.includes('tired') ||
+        lowerText.includes('बुरा') || lowerText.includes('दर्द') || lowerText.includes('बीमार') || lowerText.includes('थका')) {
+      return 'negative';
+    }
+    
+    return 'neutral';
+  };
+
+  // Enhanced AI response generation with patient context
+  const generateBotResponse = (input: string, sentiment: string): { text: string; actionTriggered?: string } => {
+    const lowerInput = input.toLowerCase();
+    
+    // Update conversation context
+    setChatContext(prev => ({
+      ...prev,
+      conversationHistory: [...prev.conversationHistory.slice(-10), input],
+      recentConcerns: sentiment === 'anxious' || sentiment === 'negative' ? 
+        [...prev.recentConcerns.slice(-3), input] : prev.recentConcerns
+    }));
+    
+    // Patient-specific responses based on medical conditions
+    if (lowerInput.includes('diabetes') || lowerInput.includes('sugar') || lowerInput.includes('मधुमेह') || lowerInput.includes('शुगर')) {
+      const latestGlucose = healthStats.find(stat => stat.type === 'glucose_fasting' || stat.type === 'glucose_post_meal');
+      const pendingInsulin = medications.find(m => m.name.toLowerCase().includes('insulin') && m.taken.some(t => !t));
+      
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `${user.name} जी, आपकी आज की ग्लूकोज रीडिंग ${latestGlucose?.value || 'अभी तक नहीं ली गई'} है। ${pendingInsulin ? `आपकी इंसुलिन ${pendingInsulin.timings[0]} बजे बाकी है।` : 'आपकी सभी डायबिटीज की दवाएं पूरी हैं।'} क्या आपको कोई असामान्य लक्षण महसूस हो रहे हैं?`
+          : `${user.name}, your glucose reading today is ${latestGlucose?.value || 'not taken yet'}. ${pendingInsulin ? `Your insulin is pending at ${pendingInsulin.timings[0]}.` : 'All your diabetes medications are completed.'} Are you experiencing any unusual symptoms?`
+      };
+    }
+    
+    if (lowerInput.includes('blood pressure') || lowerInput.includes('bp') || lowerInput.includes('हाई ब्लड प्रेशर') || lowerInput.includes('रक्तचाप')) {
+      const latestBPSystolic = healthStats.find(stat => stat.type === 'bp_systolic');
+      const latestBPDiastolic = healthStats.find(stat => stat.type === 'bp_diastolic');
+      const bpReading = latestBPSystolic && latestBPDiastolic ? `${latestBPSystolic.value}/${latestBPDiastolic.value}` : 'not measured yet';
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `आपका आज का ब्लड प्रेशर ${bpReading} है। यह सामान्य रेंज में है। हाई ब्लड प्रेशर के लिए नमक कम लें और तनाव से बचें। क्या आपको सिरदर्द या चक्कर आ रहे हैं?`
+          : `Your blood pressure today is ${bpReading}. This is within normal range. For your hypertension, please limit salt and avoid stress. Are you experiencing any headaches or dizziness?`
+      };
+    }
+    
+    if (lowerInput.includes('medicine') || lowerInput.includes('medication') || lowerInput.includes('दवा')) {
+      const nextMed = medications.find(med => med.taken.some(t => !t));
+      const completedToday = medications.filter(m => m.taken.every(t => t)).length;
+      
+      if (nextMed) {
+        const nextDoseIndex = nextMed.taken.findIndex(t => !t);
+        const nextTime = nextMed.timings[nextDoseIndex] || nextMed.timings[0];
+        return {
+          text: user.preferredLanguage === 'hi'
+            ? `${user.name} जी, आपकी अगली दवा ${nextMed.name} ${nextMed.dosage} ${nextTime} बजे है। यह आपकी ${nextMed.name.toLowerCase().includes('metformin') ? 'डायबिटीज' : nextMed.name.toLowerCase().includes('insulin') ? 'इंसुलिन' : 'सामान्य स्वास्थ्य'} के लिए बहुत जरूरी है। आज आपने ${completedToday} दवाएं ली हैं। क्या मैं आपको याद दिलाऊं?`
+            : `${user.name}, your next medication is ${nextMed.name} ${nextMed.dosage} at ${nextTime}. This is important for your ${nextMed.name.toLowerCase().includes('metformin') ? 'diabetes management' : nextMed.name.toLowerCase().includes('insulin') ? 'blood sugar control' : 'health'}. You've taken ${completedToday} medications today. Would you like me to remind you?`
+        };
+      }
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `बहुत बढ़िया ${user.name} जी! आपने आज की सभी ${medications.length} दवाएं पूरी कर ली हैं। यह आपकी डायबिटीज और हाई ब्लड प्रेशर के लिए बहुत अच्छा है। 👍`
+          : `Excellent ${user.name}! You've completed all ${medications.length} medications today. This is great for managing your diabetes and hypertension. 👍`
+      };
+    }
+    
+    if (lowerInput.includes('how are you') || lowerInput.includes('feel') || lowerInput.includes('कैसा') || lowerInput.includes('महसूस')) {
+      const moodCheckText = currentMood ? 
+        (user.preferredLanguage === 'hi' ? `आज आपका मूड ${currentMood} है।` : `Your mood today is ${currentMood}.`) :
+        (user.preferredLanguage === 'hi' ? 'आपने अभी तक आज का मूड नहीं चुना है।' : "You haven't selected your mood today yet.");
+      
+      if (sentiment === 'anxious') {
+        return {
+          text: user.preferredLanguage === 'hi'
+            ? `${user.name} जी, मुझे लगता है आप चिंतित हैं। ${moodCheckText} क्या कोई खास बात परेशान कर रही है? मैं यहां आपकी सुनने के लिए हूं। अगर जरूरत हो तो मैं राजेश जी को कॉल कर सकती हूं।`
+            : `${user.name}, I can sense you're feeling anxious. ${moodCheckText} Is something specific bothering you? I'm here to listen. I can call Rajesh if needed.`
+        };
+      }
+      
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `मैं बहुत अच्छी हूं, धन्यवाद! ${moodCheckText} आप कैसा महसूस कर रहे हैं? क्या आपको कोई परेशानी है या दर्द हो रहा है?`
+          : `I'm doing great, thank you for asking! ${moodCheckText} How are you feeling? Any discomfort or pain I should know about?`
+      };
+    }
+    
+    if (lowerInput.includes('help') || lowerInput.includes('emergency') || lowerInput.includes('मदद') || lowerInput.includes('आपातकाल')) {
+      if (sentiment === 'anxious' || lowerInput.includes('emergency') || lowerInput.includes('आपातकाल')) {
+        return {
+          text: user.preferredLanguage === 'hi'
+            ? '🚨 ${user.name} जी, अगर यह आपातकाल है तो मैं तुरंत राजेश जी (+91-9876543211) को कॉल कर सकती हूं या ऊपर लाल बटन दबाएं। क्या आपको सांस लेने में तकलीफ, सीने में दर्द, या चक्कर आ रहे हैं?'
+            : `🚨 ${user.name}, if this is an emergency, I can immediately call Rajesh (+91-9876543211) or you can press the red button above. Are you experiencing breathing difficulty, chest pain, or dizziness?`,
+          actionTriggered: 'Emergency Protocol Activated'
+        };
+      }
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `मैं यहां आपकी हर तरह से मदद के लिए हूं ${user.name} जी। आप मुझसे दवाइयों, स्वास्थ्य रीडिंग, या किसी भी चिंता के बारे में पूछ सकते हैं।`
+          : `I'm here to help you in every way possible, ${user.name}. You can ask me about medications, health readings, or any concerns you have.`
+      };
+    }
+
+    if (lowerInput.includes('health') || lowerInput.includes('reading') || lowerInput.includes('स्वास्थ्य') || lowerInput.includes('रीडिंग')) {
+      const latestBPSystolic = healthStats.find(stat => stat.type === 'bp_systolic');
+      const latestBPDiastolic = healthStats.find(stat => stat.type === 'bp_diastolic');
+      const bpReading = latestBPSystolic && latestBPDiastolic ? `${latestBPSystolic.value}/${latestBPDiastolic.value}` : 'not taken';
+      const latestGlucose = healthStats.find(stat => stat.type === 'glucose_fasting' || stat.type === 'glucose_post_meal');
+      const latestWeight = healthStats.find(stat => stat.type === 'weight');
+      
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `${user.name} जी, आपकी आज की रीडिंग्स: ब्लड प्रेशर ${bpReading}, ग्लूकोज ${latestGlucose?.value || 'नहीं ली गई'}, वजन ${latestWeight?.value || 'नहीं मापा गया'}। आपकी डायबिटीज और हाई ब्लड प्रेशर को देखते हुए, ये सभी सामान्य रेंज में हैं। कुछ और जानना चाहते हैं?`
+          : `${user.name}, here are today's readings: Blood pressure ${bpReading}, glucose ${latestGlucose?.value || 'not taken'}, weight ${latestWeight?.value || 'not measured'}. Considering your diabetes and hypertension, everything looks normal. Would you like to know more?`
+      };
+    }
+    
+    if (lowerInput.includes('pain') || lowerInput.includes('hurt') || lowerInput.includes('दर्द') || lowerInput.includes('तकलीफ')) {
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `${user.name} जी, मुझे चिंता हो रही है। आपको कहां दर्द हो रहा है? आपकी ऑस्टियोआर्थराइटिस के कारण जोड़ों में दर्द हो सकता है। अगर दर्द तेज है या सांस लेने में तकलीफ है तो तुरंत डॉ. प्रिया सिंह जी को कॉल करें (+91-9876543212)। क्या मैं राजेश जी को भी बुलाऊं?`
+          : `${user.name}, I'm concerned about you. Where are you experiencing pain? Your osteoarthritis might be causing joint pain. If it's severe or you have breathing issues, please call Dr. Priya Singh immediately (+91-9876543212). Should I also call Rajesh?`
+      };
+    }
+    
+    if (lowerInput.includes('doctor') || lowerInput.includes('appointment') || lowerInput.includes('डॉक्टर') || lowerInput.includes('अपॉइंटमेंट')) {
+      const daysSinceLastVisit = Math.floor((new Date().getTime() - user.doctorInfo.lastVisit.getTime()) / (1000 * 60 * 60 * 24));
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `आपकी डॉक्टर डॉ. प्रिया सिंह जी हैं (+91-9876543212)। आपकी आखिरी मुलाकात ${daysSinceLastVisit} दिन पहले थी। डायबिटीज और हाई ब्लड प्रेशर के लिए नियमित जांच जरूरी है। क्या आपको अपॉइंटमेंट बुक करना है?`
+          : `Your doctor is Dr. Priya Singh (+91-9876543212). Your last visit was ${daysSinceLastVisit} days ago. Regular checkups are important for your diabetes and hypertension. Would you like me to help book an appointment?`
+      };
+    }
+    
+    if (lowerInput.includes('family') || lowerInput.includes('son') || lowerInput.includes('rajesh') || lowerInput.includes('परिवार') || lowerInput.includes('बेटा')) {
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `राजेश जी आपके बेटे हैं और आपके प्राथमिक देखभालकर्ता हैं। उनका नंबर +91-9876543211 है। अगर आपको कोई समस्या है या अकेलापन महसूस हो रहा है, तो मैं उन्हें कॉल कर सकती हूं। वे हमेशा आपकी देखभाल के लिए चिंतित रहते हैं।`
+          : `Rajesh is your son and primary caregiver. His number is +91-9876543211. If you're having any issues or feeling lonely, I can call him. He's always concerned about your wellbeing.`
+      };
+    }
+    
+    if (lowerInput.includes('food') || lowerInput.includes('eat') || lowerInput.includes('खाना') || lowerInput.includes('भोजन')) {
+      const currentHour = new Date().getHours();
+      let mealAdvice = '';
+      
+      if (currentHour < 9) {
+        mealAdvice = user.preferredLanguage === 'hi' ? 'नाश्ते का समय है। फल और हल्का खाना लें।' : "It's breakfast time. Have fruits and light food.";
+      } else if (currentHour < 14) {
+        mealAdvice = user.preferredLanguage === 'hi' ? 'दोपहर के खाने में सब्जियों को शामिल करें।' : 'Include vegetables in your lunch.';
+      } else {
+        mealAdvice = user.preferredLanguage === 'hi' ? 'रात के खाने में हल्का भोजन करें।' : 'Have a light dinner tonight.';
+      }
+      
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `${user.name} जी, आपकी डायबिटीज के कारण खाने में सावधानी बरतनी चाहिए। ${mealAdvice} मिठाई और तली हुई चीजों से बचें। क्या आपने आज पर्याप्त पानी पिया है?`
+          : `${user.name}, given your diabetes, we need to be careful about your diet. ${mealAdvice} Avoid sweets and fried foods. Have you had enough water today?`
+      };
+    }
+    
+    if (lowerInput.includes('mood') || lowerInput.includes('feeling') || sentiment === 'negative' || lowerInput.includes('मूड') || lowerInput.includes('मन')) {
+      if (sentiment === 'negative' || sentiment === 'anxious') {
+        return {
+          text: user.preferredLanguage === 'hi'
+            ? `${user.name} जी, मुझे लगता है आप परेशान हैं। यह बिल्कुल सामान्य है। क्या आप चाहेंगे कि मैं राजेश जी को बुलाऊं? या फिर आप अपना मूड ट्रैकिंग पेज पर जाकर रिकॉर्ड कर सकते हैं। मैं यहां आपके साथ हूं।`
+            : `${user.name}, I can sense you're feeling down. This is completely normal. Would you like me to call Rajesh? Or you can record your mood on the tracking page. I'm here with you.`,
+          actionTriggered: 'Mood Support Protocol'
+        };
+      }
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `मूड ट्रैकिंग आपके मानसिक स्वास्थ्य के लिए जरूरी है। ${currentMood ? `आपका आज का मूड ${currentMood} है।` : 'कृपया अपना आज का मूड चुनें।'} अच्छा मूड आपके ब्लड प्रेशर और डायबिटीज को भी बेहतर बनाता है।`
+          : `Mood tracking is important for your mental health. ${currentMood ? `Your mood today is ${currentMood}.` : 'Please select your mood for today.'} A good mood also helps with your blood pressure and diabetes.`
+      };
+    }
+    
+    if (lowerInput.includes('allergy') || lowerInput.includes('allergic') || lowerInput.includes('एलर्जी')) {
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `${user.name} जी, मुझे पता है आपको पेनिसिलिन और झींगे से एलर्जी है। कोई भी नई दवा लेने से पहले डॉक्टर को बताना जरूरी है। क्या आपको कोई एलर्जी की प्रतिक्रिया हो रही है?`
+          : `${user.name}, I know you're allergic to Penicillin and Shellfish. It's important to inform doctors before taking any new medication. Are you experiencing any allergic reactions?`
+      };
+    }
+    
+    if (lowerInput.includes('tired') || lowerInput.includes('weak') || lowerInput.includes('थका') || lowerInput.includes('कमजोर')) {
+      return {
+        text: user.preferredLanguage === 'hi'
+          ? `${user.name} जी, थकान डायबिटीज का एक सामान्य लक्षण हो सकता है। क्या आपने आज अपनी सभी दवाएं ली हैं? आपका ग्लूकोज लेवल ${healthStats.find(s => s.type === 'glucose_fasting' || s.type === 'glucose_post_meal')?.value || 'चेक नहीं किया गया'} है। पर्याप्त आराम करें और अगर बहुत कमजोरी लगे तो राजेश जी को बताएं।`
+          : `${user.name}, fatigue can be a common symptom of diabetes. Have you taken all your medications today? Your glucose level is ${healthStats.find(s => s.type === 'glucose_fasting' || s.type === 'glucose_post_meal')?.value || 'not checked'}. Get adequate rest and inform Rajesh if you feel very weak.`
+      };
+    }
+    
+    // Default personalized response
+    const responses = {
+      hi: [
+        `${user.name} जी, मैं आपकी व्यक्तिगत AI सहायक आशा हूं। मुझे आपकी सभी दवाइयों, स्वास्थ्य की स्थिति और दिनचर्या के बारे में पता है। मैं आपकी डायबिटीज, हाई ब्लड प्रेशर और जोड़ों के दर्द की देखभाल में मदद करती हूं।`,
+        `आप मुझसे अपनी दवाइयों, स्वास्थ्य रीडिंग्स, डॉक्टर की जानकारी, या कोई भी चिंता के बारे में पूछ सकते हैं। मैं हमेशा आपके साथ हूं।`,
+        `क्या आपको कोई विशेष सहायता चाहिए? मैं आपकी Metformin, Insulin, और Vitamin D की याद दिला सकती हूं, या राजेश जी को कॉल कर सकती हूं।`
+      ],
+      en: [
+        `${user.name}, I'm Asha, your personal AI health companion. I know everything about your medications, health conditions, and daily routine. I help manage your diabetes, hypertension, and arthritis.`,
+        `You can ask me about your medications, health readings, doctor information, or any concerns. I'm always here for you.`,
+        `Is there anything specific you need help with? I can remind you about your Metformin, Insulin, and Vitamin D, or call Rajesh for you.`
+      ]
+    };
+    
+    const responseArray = user.preferredLanguage === 'hi' ? responses.hi : responses.en;
+    const randomResponse = responseArray[Math.floor(Math.random() * responseArray.length)];
+    
+    return { text: randomResponse };
+  };
+
+  const handleSendMessage = () => {
+    if (!chatInput.trim()) return;
+
+    const sentiment = analyzeSentiment(chatInput);
+    const userMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: chatInput,
+      sender: 'user',
+      timestamp: new Date(),
+      sentiment
+    };
+
+    setChatMessages(prev => [...prev, userMessage]);
+    const currentInput = chatInput;
+    setChatInput('');
+
+    // Enhanced AI response with context
+    setTimeout(() => {
+      const response = generateBotResponse(currentInput, sentiment);
+      const botResponse: ChatMessage = {
+        id: (Date.now() + 1).toString(),
+        text: response.text,
+        sender: 'bot',
+        timestamp: new Date(),
+        sentiment: 'positive',
+        actionTriggered: response.actionTriggered
+      };
+      setChatMessages(prev => [...prev, botResponse]);
+      
+      // Handle special actions
+      if (currentInput.toLowerCase().includes('emergency') || currentInput.toLowerCase().includes('आपातकाल')) {
+        if (sentiment === 'anxious' || currentInput.toLowerCase().includes('call') || currentInput.toLowerCase().includes('कॉल')) {
+          setShowEmergencyConfirm(true);
+        }
+      }
+      
+      // Auto-suggest actions based on context
+      if (currentInput.toLowerCase().includes('remind') || currentInput.toLowerCase().includes('याद')) {
+        const nextMed = medications.find(med => med.taken.some(t => !t));
+        if (nextMed) {
+          const nextDoseIndex = nextMed.taken.findIndex(t => !t);
+          const nextTime = nextMed.timings[nextDoseIndex] || nextMed.timings[0];
+          setTimeout(() => {
+            const reminderMessage: ChatMessage = {
+              id: (Date.now() + 2).toString(),
+              text: user.preferredLanguage === 'hi'
+                ? `⏰ रिमाइंडर सेट किया गया: ${nextMed.name} ${nextTime} बजे`
+                : `⏰ Reminder set: ${nextMed.name} at ${nextTime}`,
+              sender: 'system',
+              timestamp: new Date(),
+              actionTriggered: 'Medication Reminder Set'
+            };
+            setChatMessages(prev => [...prev, reminderMessage]);
+          }, 1500);
+        }
+      }
+    }, 1200);
+  };
+
+  // Emergency functionality
+  const handleEmergencyClick = () => {
+    setShowEmergencyConfirm(true);
+  };
+
+  const confirmEmergency = () => {
+    setShowEmergencyConfirm(false);
+    const emergencyTime = new Date();
+    alert(`🚨 Emergency activated at ${emergencyTime.toLocaleTimeString()}! Caregivers notified.`);
+    
+    // Add emergency to chat
+    const emergencyMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: user.preferredLanguage === 'hi' 
+        ? '🚨 आपातकालीन सेवा सक्रिय! आपके देखभालकर्ता को सूचित कर दिया गया है।'
+        : '🚨 Emergency service activated! Your caregivers have been notified.',
+      sender: 'bot',
+      timestamp: emergencyTime
+    };
+    setChatMessages(prev => [...prev, emergencyMessage]);
+  };
+
+  // Enhanced medication toggle with timing support
+  const toggleMedication = (medId: string, timingIndex?: number) => {
+    setMedications(prev => prev.map(med => {
+      if (med.id === medId) {
+        if (timingIndex !== undefined) {
+          const newTaken = [...med.taken];
+          newTaken[timingIndex] = !newTaken[timingIndex];
+          return { ...med, taken: newTaken };
+        } else {
+          // For backward compatibility
+          const newTaken = med.taken.map(() => !med.taken[0]);
+          return { ...med, taken: newTaken };
+        }
+      }
+      return med;
+    }));
+    
+    const med = medications.find(m => m.id === medId);
+    const message = user.preferredLanguage === 'hi'
+      ? `${med?.name} की स्थिति अपडेट की गई।`
+      : `${med?.name} status updated.`;
+    
+    // Add to chat
+    const updateMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: message,
+      sender: 'bot',
+      timestamp: new Date()
+    };
+    setChatMessages(prev => [...prev, updateMessage]);
+  };
+
+  // Toggle meal completion
+  const toggleMeal = (mealId: string) => {
+    setMeals(prev => prev.map(meal => 
+      meal.id === mealId ? { ...meal, completed: !meal.completed } : meal
+    ));
+    
+    const meal = meals.find(m => m.id === mealId);
+    const message = user.preferredLanguage === 'hi'
+      ? `${meal?.nameHi} ${meal?.completed ? 'पूरा किया गया' : 'अपूर्ण चिह्नित'}`
+      : `${meal?.name} ${meal?.completed ? 'completed' : 'marked incomplete'}`;
+    
+    // Add to chat
+    const mealMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: message,
+      sender: 'bot',
+      timestamp: new Date()
+    };
+    setChatMessages(prev => [...prev, mealMessage]);
+  };
+
+  // Add comprehensive health reading
+  const addComprehensiveHealthReading = (type: HealthStat['type'], value: string, notes?: string) => {
+    const units = {
+      bp_systolic: 'mmHg', bp_diastolic: 'mmHg',
+      glucose_fasting: 'mg/dL', glucose_post_meal: 'mg/dL',
+      hba1c: '%', cholesterol_ldl: 'mg/dL', cholesterol_hdl: 'mg/dL',
+      triglycerides: 'mg/dL', weight: 'kg', bmi: 'kg/m²',
+      waist: 'cm', spo2: '%', heart_rate: 'bpm', temperature: '°F'
+    };
+
+    const newStat: HealthStat = {
+      id: Date.now().toString(),
+      type,
+      value,
+      date: new Date(),
+      time: new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' }),
+      status: 'normal', // In real app, this would be calculated based on ranges
+      unit: units[type],
+      notes
+    };
+    setHealthStats(prev => [...prev, newStat]);
+    
+    // Add to chat
+    const healthMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: user.preferredLanguage === 'hi'
+        ? `नई स्वास्थ्य रीडिंग जोड़ी गई: ${value} ${units[type]}`
+        : `New health reading added: ${value} ${units[type]}`,
+      sender: 'bot',
+      timestamp: new Date()
+    };
+    setChatMessages(prev => [...prev, healthMessage]);
+  };
+
+  // Dynamic mood recording
+  const recordMood = (mood: string) => {
+    setCurrentMood(mood);
+    const moodText = mood === '😊' ? 'Good' : mood === '😐' ? 'Okay' : 'Not great';
+    const message = user.preferredLanguage === 'hi'
+      ? `आपका मूड "${mood}" रिकॉर्ड किया गया।`
+      : `Your mood "${moodText}" has been recorded.`;
+    
+    alert(message);
+    
+    // Add to chat
+    const moodMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: user.preferredLanguage === 'hi'
+        ? `मूड अपडेट: आज मैं ${mood} महसूस कर रहा हूं`
+        : `Mood update: I'm feeling ${moodText} today ${mood}`,
+      sender: 'bot',
+      timestamp: new Date()
+    };
+    setChatMessages(prev => [...prev, moodMessage]);
+  };
+
+  // Add new health reading
+  const addHealthReading = (type: 'bp_systolic' | 'bp_diastolic' | 'glucose_fasting' | 'glucose_post_meal' | 'weight', value: string) => {
+    const units = {
+      bp_systolic: 'mmHg', bp_diastolic: 'mmHg',
+      glucose_fasting: 'mg/dL', glucose_post_meal: 'mg/dL',
+      weight: 'kg'
+    };
+    
+    const newStat: HealthStat = {
+      id: Date.now().toString(),
+      type,
+      value,
+      date: new Date(),
+      time: new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' }),
+      status: 'normal', // In real app, this would be calculated
+      unit: units[type]
+    };
+    setHealthStats(prev => [...prev, newStat]);
+    
+    // Add to chat
+    const healthMessage: ChatMessage = {
+      id: Date.now().toString(),
+      text: user.preferredLanguage === 'hi'
+        ? `नई स्वास्थ्य रीडिंग जोड़ी गई: ${value} ${units[type]}`
+        : `New health reading added: ${value} ${units[type]}`,
+      sender: 'bot',
+      timestamp: new Date()
+    };
+    setChatMessages(prev => [...prev, healthMessage]);
+  };
+
+  // Scroll to bottom of chat
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatMessages]);
+
+  // Get next medication
+  const nextMedication = medications.find(med => med.taken.some(t => !t));
+  const pendingMedications = medications.filter(med => med.taken.some(t => !t));
+
+  // Page components with dynamic data
+  const HomePage = () => (
+    <div style={{ padding: '25px', background: 'linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%)', minHeight: 'calc(100vh - 200px)' }}>
+      {/* Enhanced Welcome Section */}
+      <div style={{ 
+        background: 'linear-gradient(135deg, #ffffff 0%, #f1f5f9 100%)', 
+        padding: '40px', 
+        borderRadius: '25px', 
+        boxShadow: '0 10px 30px rgba(0,0,0,0.1)', 
+        marginBottom: '30px',
+        border: '3px solid #e2e8f0',
+        position: 'relative',
+        overflow: 'hidden'
+      }}>
+        {/* Decorative background elements */}
+        <div style={{
+          position: 'absolute',
+          top: '-50px',
+          right: '-50px',
+          width: '200px',
+          height: '200px',
+          background: 'linear-gradient(45deg, #3b82f6, #8b5cf6)',
+          borderRadius: '50%',
+          opacity: 0.1
+        }} />
+        <div style={{
+          position: 'absolute',
+          bottom: '-30px',
+          left: '-30px',
+          width: '150px',
+          height: '150px',
+          background: 'linear-gradient(45deg, #10b981, #059669)',
+          borderRadius: '50%',
+          opacity: 0.1
+        }} />
+        
+        <div style={{ position: 'relative', zIndex: 1 }}>
+          <h2 style={{ 
+            fontSize: '42px', 
+            fontWeight: '900', 
+            background: 'linear-gradient(135deg, #1e40af, #7c3aed)',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent',
+            marginBottom: '15px', 
+            textAlign: 'center',
+            textShadow: '0 2px 4px rgba(0,0,0,0.1)'
+          }}>
+            {getGreeting()}, {user.name}! 👋
+          </h2>
+          <p style={{ 
+            fontSize: '22px', 
+            color: '#475569', 
+            textAlign: 'center',
+            fontWeight: '500',
+            lineHeight: '1.6'
+          }}>
+            {user.preferredLanguage === 'hi' 
+              ? 'आपका स्वागत है। आइए आपके स्वास्थ्य की देखभाल करते हैं।'
+              : "Welcome to your health companion. Let's take care of your health together."}
+          </p>
+          {currentMood && (
+            <div style={{ 
+              marginTop: '20px', 
+              padding: '15px', 
+              background: 'linear-gradient(135deg, #ecfdf5, #d1fae5)',
+              borderRadius: '15px',
+              border: '2px solid #a7f3d0'
+            }}>
+              <p style={{ 
+                fontSize: '20px', 
+                color: '#065f46', 
+                textAlign: 'center',
+                fontWeight: 'bold',
+                margin: 0
+              }}>
+                {user.preferredLanguage === 'hi' ? `आज का मूड: ${currentMood}` : `Today's mood: ${currentMood}`}
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Enhanced Quick Stats Dashboard */}
+      <div style={{ 
+        display: 'grid', 
+        gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', 
+        gap: '20px', 
+        marginBottom: '35px' 
+      }}>
+        {/* Next Medication Card */}
+        <div style={{ 
+          background: 'linear-gradient(135deg, #fef2f2, #fecaca)', 
+          border: '3px solid #f87171', 
+          borderRadius: '20px', 
+          padding: '25px', 
+          textAlign: 'center',
+          boxShadow: '0 8px 25px rgba(248, 113, 113, 0.2)',
+          transition: 'all 0.3s ease'
+        }}>
+          <div style={{ fontSize: '48px', marginBottom: '10px' }}>⏰</div>
+          <h4 style={{ 
+            fontSize: '20px', 
+            fontWeight: 'bold', 
+            color: '#991b1b', 
+            margin: '0 0 10px 0',
+            textTransform: 'uppercase',
+            letterSpacing: '0.5px'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'अगली दवा' : 'NEXT MEDICATION'}
+          </h4>
+        {nextMedication ? (
+            <>
+              <p style={{ fontSize: '22px', fontWeight: 'bold', color: '#dc2626', margin: '10px 0' }}>
+                {nextMedication.name}
+              </p>
+              <div style={{
+                background: '#ffffff',
+                padding: '8px 16px',
+                borderRadius: '25px',
+                display: 'inline-block',
+                border: '2px solid #f87171'
+              }}>
+                <span style={{ color: '#991b1b', fontWeight: 'bold', fontSize: '18px' }}>
+                  {(() => {
+                    const nextIndex = nextMedication.taken.findIndex(t => !t);
+                    return nextMedication.timings[nextIndex] || nextMedication.timings[0];
+                  })()}
+                </span>
+              </div>
+            </>
+          ) : (
+            <div style={{ 
+              background: 'linear-gradient(135deg, #ecfdf5, #d1fae5)',
+              padding: '15px',
+              borderRadius: '15px',
+              border: '2px solid #a7f3d0'
+            }}>
+              <p style={{ fontSize: '18px', color: '#059669', fontWeight: 'bold', margin: 0 }}>
+                ✅ {user.preferredLanguage === 'hi' ? 'सभी दवाएं पूरी!' : 'All medications completed!'}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Chat Messages Card */}
+        <div style={{ 
+          background: 'linear-gradient(135deg, #eff6ff, #bfdbfe)', 
+          border: '3px solid #60a5fa', 
+          borderRadius: '20px', 
+          padding: '25px', 
+          textAlign: 'center',
+          boxShadow: '0 8px 25px rgba(96, 165, 250, 0.2)',
+          transition: 'all 0.3s ease'
+        }}>
+          <div style={{ fontSize: '48px', marginBottom: '10px' }}>💬</div>
+          <h4 style={{ 
+            fontSize: '20px', 
+            fontWeight: 'bold', 
+            color: '#1e40af', 
+            margin: '0 0 10px 0',
+            textTransform: 'uppercase',
+            letterSpacing: '0.5px'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'चैट संदेश' : 'CHAT MESSAGES'}
+          </h4>
+          <p style={{ fontSize: '36px', fontWeight: 'bold', color: '#2563eb', margin: '10px 0' }}>
+            {chatMessages.length}
+          </p>
+          <div style={{
+            background: '#ffffff',
+            padding: '8px 16px',
+            borderRadius: '25px',
+            display: 'inline-block',
+            border: '2px solid #60a5fa'
+          }}>
+            <span style={{ color: '#1e40af', fontWeight: 'bold' }}>
+              {user.preferredLanguage === 'hi' ? 'आज के संदेश' : 'Today\'s Messages'}
+            </span>
+          </div>
+        </div>
+
+        {/* Health Readings Card */}
+        <div style={{ 
+          background: 'linear-gradient(135deg, #f0fdf4, #bbf7d0)', 
+          border: '3px solid #4ade80', 
+          borderRadius: '20px', 
+          padding: '25px', 
+          textAlign: 'center',
+          boxShadow: '0 8px 25px rgba(74, 222, 128, 0.2)',
+          transition: 'all 0.3s ease'
+        }}>
+          <div style={{ fontSize: '48px', marginBottom: '10px' }}>📊</div>
+          <h4 style={{ 
+            fontSize: '20px', 
+            fontWeight: 'bold', 
+            color: '#166534', 
+            margin: '0 0 10px 0',
+            textTransform: 'uppercase',
+            letterSpacing: '0.5px'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'स्वास्थ्य रीडिंग' : 'HEALTH READINGS'}
+          </h4>
+          <p style={{ fontSize: '36px', fontWeight: 'bold', color: '#16a34a', margin: '10px 0' }}>
+            {healthStats.length}
+          </p>
+          <div style={{
+            background: '#ffffff',
+            padding: '8px 16px',
+            borderRadius: '25px',
+            display: 'inline-block',
+            border: '2px solid #4ade80'
+          }}>
+            <span style={{ color: '#166534', fontWeight: 'bold' }}>
+              {user.preferredLanguage === 'hi' ? 'रीडिंग्स रिकॉर्ड' : 'Readings Recorded'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Enhanced Main Feature Navigation Cards */}
+      <div style={{ 
+        display: 'grid', 
+        gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', 
+        gap: '25px',
+        marginBottom: '30px'
+      }}>
+        {/* Routine Management Card */}
+        <div 
+          onClick={() => setCurrentPage('routine')}
+          style={{ 
+            background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 50%, #bfdbfe 100%)', 
+            border: '4px solid #3b82f6', 
+            borderRadius: '25px', 
+            padding: '35px', 
+            cursor: 'pointer',
+            transition: 'all 0.3s ease',
+            textAlign: 'center',
+            boxShadow: '0 10px 30px rgba(59, 130, 246, 0.2)',
+            position: 'relative',
+            overflow: 'hidden'
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.transform = 'scale(1.05) translateY(-5px)';
+            e.currentTarget.style.boxShadow = '0 15px 40px rgba(59, 130, 246, 0.3)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.transform = 'scale(1) translateY(0)';
+            e.currentTarget.style.boxShadow = '0 10px 30px rgba(59, 130, 246, 0.2)';
+          }}
+        >
+          <div style={{ fontSize: '72px', marginBottom: '15px', filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.1))' }}>📋</div>
+          <h3 style={{ 
+            fontSize: '28px', 
+            fontWeight: '900', 
+            color: '#1e40af', 
+            marginBottom: '12px',
+            textTransform: 'uppercase',
+            letterSpacing: '1px'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'दिनचर्या प्रबंधन' : 'ROUTINE'}
+          </h3>
+          <p style={{ 
+            color: '#1d4ed8', 
+            marginBottom: '15px',
+            fontSize: '18px',
+            fontWeight: '600',
+            lineHeight: '1.5'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'दवाइयां और भोजन प्रबंधित करें' : 'Manage medicines and meals'}
+          </p>
+          <div style={{
+            background: pendingMedications.length > 0 ? '#fee2e2' : '#ecfdf5',
+            color: pendingMedications.length > 0 ? '#dc2626' : '#059669',
+            padding: '8px 16px',
+            borderRadius: '20px',
+            display: 'inline-block',
+            border: pendingMedications.length > 0 ? '2px solid #fca5a5' : '2px solid #a7f3d0',
+            fontWeight: 'bold',
+            fontSize: '16px'
+          }}>
+            {pendingMedications.length > 0 ? (
+              <>{pendingMedications.length} {user.preferredLanguage === 'hi' ? 'दवाएं बाकी' : 'meds pending'}</>
+            ) : (
+              <>{user.preferredLanguage === 'hi' ? '✅ सभी पूर्ण' : '✅ All Complete'}</>
+            )}
+          </div>
+        </div>
+
+        {/* Health Tracking Card */}
+        <div 
+          onClick={() => setCurrentPage('tracking')}
+          style={{ 
+            background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 50%, #bbf7d0 100%)', 
+            border: '4px solid #22c55e', 
+            borderRadius: '25px', 
+            padding: '35px', 
+            cursor: 'pointer',
+            transition: 'all 0.3s ease',
+            textAlign: 'center',
+            boxShadow: '0 10px 30px rgba(34, 197, 94, 0.2)',
+            position: 'relative',
+            overflow: 'hidden'
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.transform = 'scale(1.05) translateY(-5px)';
+            e.currentTarget.style.boxShadow = '0 15px 40px rgba(34, 197, 94, 0.3)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.transform = 'scale(1) translateY(0)';
+            e.currentTarget.style.boxShadow = '0 10px 30px rgba(34, 197, 94, 0.2)';
+          }}
+        >
+          <div style={{ fontSize: '72px', marginBottom: '15px', filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.1))' }}>📊</div>
+          <h3 style={{ 
+            fontSize: '28px', 
+            fontWeight: '900', 
+            color: '#166534', 
+            marginBottom: '12px',
+            textTransform: 'uppercase',
+            letterSpacing: '1px'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'स्वास्थ्य ट्रैकिंग' : 'TRACKING'}
+          </h3>
+          <p style={{ 
+            color: '#15803d', 
+            marginBottom: '15px',
+            fontSize: '18px',
+            fontWeight: '600',
+            lineHeight: '1.5'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'स्वास्थ्य पैरामीटर ट्रैक करें' : 'Track health parameters'}
+          </p>
+          <div style={{
+            background: currentMood ? '#fef3c7' : '#e5e7eb',
+            color: currentMood ? '#92400e' : '#6b7280',
+            padding: '8px 16px',
+            borderRadius: '20px',
+            display: 'inline-block',
+            border: currentMood ? '2px solid #fbbf24' : '2px solid #d1d5db',
+            fontWeight: 'bold',
+            fontSize: '16px'
+          }}>
+            {currentMood ? (
+              <>{user.preferredLanguage === 'hi' ? `मूड: ${currentMood}` : `Mood: ${currentMood}`}</>
+            ) : (
+              <>{user.preferredLanguage === 'hi' ? 'मूड रिकॉर्ड करें' : 'Record your mood'}</>
+            )}
+          </div>
+        </div>
+
+        {/* Alerts & Reminders Card */}
+        <div 
+          onClick={() => setCurrentPage('alerts')}
+          style={{ 
+            background: 'linear-gradient(135deg, #fff7ed 0%, #fed7aa 50%, #fdba74 100%)', 
+            border: '4px solid #f59e0b', 
+            borderRadius: '25px', 
+            padding: '35px', 
+            cursor: 'pointer',
+            transition: 'all 0.3s ease',
+            textAlign: 'center',
+            boxShadow: '0 10px 30px rgba(245, 158, 11, 0.2)',
+            position: 'relative',
+            overflow: 'hidden'
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.transform = 'scale(1.05) translateY(-5px)';
+            e.currentTarget.style.boxShadow = '0 15px 40px rgba(245, 158, 11, 0.3)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.transform = 'scale(1) translateY(0)';
+            e.currentTarget.style.boxShadow = '0 10px 30px rgba(245, 158, 11, 0.2)';
+          }}
+        >
+          <div style={{ 
+            fontSize: '72px', 
+            marginBottom: '15px', 
+            filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.1))',
+            animation: pendingMedications.length > 0 ? 'bounce 2s infinite' : 'none'
+          }}>🔔</div>
+          <h3 style={{ 
+            fontSize: '28px', 
+            fontWeight: '900', 
+            color: '#9a3412', 
+            marginBottom: '12px',
+            textTransform: 'uppercase',
+            letterSpacing: '1px'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'अलर्ट्स' : 'ALERTS'}
+          </h3>
+          <p style={{ 
+            color: '#c2410c', 
+            marginBottom: '15px',
+            fontSize: '18px',
+            fontWeight: '600',
+            lineHeight: '1.5'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'अलर्ट और रिमाइंडर देखें' : 'View alerts and reminders'}
+          </p>
+          <div style={{
+            background: pendingMedications.length > 0 ? '#fee2e2' : '#ecfdf5',
+            color: pendingMedications.length > 0 ? '#dc2626' : '#059669',
+            padding: '8px 16px',
+            borderRadius: '20px',
+            display: 'inline-block',
+            border: pendingMedications.length > 0 ? '2px solid #fca5a5' : '2px solid #a7f3d0',
+            fontWeight: 'bold',
+            fontSize: '16px'
+          }}>
+            {pendingMedications.length} {user.preferredLanguage === 'hi' ? 'सक्रिय रिमाइंडर' : 'active reminders'}
+          </div>
+        </div>
+
+        {/* AI Assistant Card */}
+        <div 
+          onClick={() => setIsChatOpen(true)}
+          style={{ 
+            background: 'linear-gradient(135deg, #faf5ff 0%, #e9d5ff 50%, #d8b4fe 100%)', 
+            border: '4px solid #a855f7', 
+            borderRadius: '25px', 
+            padding: '35px', 
+            cursor: 'pointer',
+            transition: 'all 0.3s ease',
+            textAlign: 'center',
+            boxShadow: '0 10px 30px rgba(168, 85, 247, 0.2)',
+            position: 'relative',
+            overflow: 'hidden'
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.transform = 'scale(1.05) translateY(-5px)';
+            e.currentTarget.style.boxShadow = '0 15px 40px rgba(168, 85, 247, 0.3)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.transform = 'scale(1) translateY(0)';
+            e.currentTarget.style.boxShadow = '0 10px 30px rgba(168, 85, 247, 0.2)';
+          }}
+        >
+          <div style={{ fontSize: '72px', marginBottom: '15px', filter: 'drop-shadow(0 4px 8px rgba(0,0,0,0.1))' }}>🤖</div>
+          <h3 style={{ 
+            fontSize: '28px', 
+            fontWeight: '900', 
+            color: '#7c2d92', 
+            marginBottom: '12px',
+            textTransform: 'uppercase',
+            letterSpacing: '1px'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'AI सहायक' : 'AI ASSISTANT'}
+          </h3>
+          <p style={{ 
+            color: '#9333ea', 
+            marginBottom: '15px',
+            fontSize: '18px',
+            fontWeight: '600',
+            lineHeight: '1.5'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'AI सहायक से बात करें' : 'Chat with AI Assistant'}
+          </p>
+          <div style={{
+            background: '#ffffff',
+            padding: '8px 16px',
+            borderRadius: '20px',
+            display: 'inline-block',
+            border: '2px solid #a855f7',
+            position: 'relative'
+          }}>
+            <span style={{ color: '#7c2d92', fontWeight: 'bold', fontSize: '16px' }}>
+              {chatMessages.length} {user.preferredLanguage === 'hi' ? 'संदेश' : 'messages'}
+            </span>
+            {chatMessages.length > 0 && (
+              <span style={{
+                position: 'absolute',
+                top: '-8px',
+                right: '-8px',
+                background: '#dc2626',
+                color: 'white',
+                borderRadius: '50%',
+                width: '20px',
+                height: '20px',
+                fontSize: '12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 'bold'
+              }}>
+                {chatMessages.length}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Enhanced Today's Medications Section */}
+      <div style={{ 
+        background: 'linear-gradient(135deg, #ffffff 0%, #f8fafc 100%)', 
+        padding: '35px', 
+        borderRadius: '25px', 
+        boxShadow: '0 15px 35px rgba(0,0,0,0.1)', 
+        marginTop: '30px',
+        border: '3px solid #e2e8f0'
+      }}>
+        <div style={{ textAlign: 'center', marginBottom: '25px' }}>
+          <div style={{ fontSize: '64px', marginBottom: '10px' }}>💊</div>
+          <h3 style={{ 
+            fontSize: '32px', 
+            fontWeight: '900', 
+            background: 'linear-gradient(135deg, #1e40af, #7c3aed)',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent',
+            marginBottom: '10px',
+            textTransform: 'uppercase',
+            letterSpacing: '1px'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'आज की दवाइयां' : "TODAY'S MEDICATIONS"}
+          </h3>
+          <div style={{
+            background: 'linear-gradient(135deg, #e0f2fe, #b3e5fc)',
+            padding: '8px 20px',
+            borderRadius: '25px',
+            display: 'inline-block',
+            border: '2px solid #0ea5e9'
+          }}>
+            <span style={{ color: '#0369a1', fontWeight: 'bold', fontSize: '16px' }}>
+              {medications.filter(m => m.taken.every(t => t)).length}/{medications.length} {user.preferredLanguage === 'hi' ? 'पूर्ण' : 'completed'}
+            </span>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gap: '15px' }}>
+          {medications.map(med => (
+            <div 
+              key={med.id} 
+              style={{ 
+                background: med.taken.every(t => t) 
+                  ? 'linear-gradient(135deg, #f0fdf4, #dcfce7)' 
+                  : 'linear-gradient(135deg, #fef2f2, #fecaca)',
+                border: med.taken.every(t => t) ? '3px solid #22c55e' : '3px solid #ef4444',
+                padding: '20px', 
+                borderRadius: '20px', 
+                display: 'flex', 
+                justifyContent: 'space-between', 
+                alignItems: 'center',
+                boxShadow: med.taken.every(t => t) 
+                  ? '0 8px 25px rgba(34, 197, 94, 0.2)' 
+                  : '0 8px 25px rgba(239, 68, 68, 0.2)',
+                transition: 'all 0.3s ease',
+                opacity: med.taken.every(t => t) ? 0.8 : 1
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+                <div style={{ 
+                  fontSize: '36px',
+                  background: med.taken.every(t => t) ? '#dcfce7' : '#fee2e2',
+                  padding: '10px',
+                  borderRadius: '15px',
+                  border: med.taken.every(t => t) ? '2px solid #22c55e' : '2px solid #ef4444'
+                }}>
+                  {med.taken.every(t => t) ? '✅' : '⏰'}
+                </div>
+                <div>
+                  <strong style={{ 
+                    color: '#1f2937', 
+                    fontSize: '22px',
+                    display: 'block',
+                    marginBottom: '5px'
+                  }}>
+                    {med.name}
+                  </strong>
+                  <p style={{ 
+                    color: '#6b7280', 
+                    margin: 0,
+                    fontSize: '16px',
+                    fontWeight: '500'
+                  }}>
+                    {med.dosage} - 
+                    <span style={{ 
+                      color: med.taken.every(t => t) ? '#059669' : '#dc2626',
+                      fontWeight: 'bold'
+                    }}>
+                      {med.taken.every(t => t) ? 
+                        (user.preferredLanguage === 'hi' ? 'लिया गया' : 'Taken') : 
+                        (user.preferredLanguage === 'hi' ? 'बाकी है' : 'Pending')
+                      }
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+                <div style={{
+                  background: med.taken.every(t => t) ? '#dcfce7' : '#fee2e2',
+                  padding: '10px 15px',
+                  borderRadius: '15px',
+                  border: med.taken.every(t => t) ? '2px solid #22c55e' : '2px solid #ef4444'
+                }}>
+                  <span style={{ 
+                    color: med.taken.every(t => t) ? '#059669' : '#dc2626', 
+                    fontWeight: 'bold', 
+                    fontSize: '20px' 
+                  }}>
+                    {med.timings[0]}
+                  </span>
+                </div>
+                <button
+                  onClick={() => toggleMedication(med.id)}
+                  style={{
+                    background: med.taken.every(t => t) 
+                      ? 'linear-gradient(135deg, #6b7280, #4b5563)' 
+                      : 'linear-gradient(135deg, #3b82f6, #2563eb)',
+                    color: 'white',
+                    border: 'none',
+                    borderRadius: '12px',
+                    padding: '10px 18px',
+                    cursor: 'pointer',
+                    fontSize: '14px',
+                    fontWeight: 'bold',
+                    boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                    transition: 'all 0.2s ease',
+                    textTransform: 'uppercase'
+                  }}
+                  onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.05)'}
+                  onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
+                >
+                  {med.taken.every(t => t) ? 
+                    (user.preferredLanguage === 'hi' ? '↶ वापस' : '↶ UNDO') : 
+                    (user.preferredLanguage === 'hi' ? '✓ लिया' : '✓ TAKEN')
+                  }
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  const RoutinePage = () => {
+    const [selectedTab, setSelectedTab] = useState<'medications' | 'meals' | 'appointments' | 'caregivers'>('medications');
+    
+    return (
+      <div style={{ padding: '20px', background: 'linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%)', minHeight: 'calc(100vh - 200px)' }}>
+        {/* Header Section */}
+        <div style={{ 
+          background: 'linear-gradient(135deg, #ffffff 0%, #f1f5f9 100%)', 
+          padding: '30px', 
+          borderRadius: '25px', 
+          boxShadow: '0 10px 30px rgba(0,0,0,0.1)', 
+          marginBottom: '25px',
+          border: '3px solid #e2e8f0',
+          textAlign: 'center'
+        }}>
+          <div style={{ fontSize: '64px', marginBottom: '15px' }}>📋</div>
+          <h2 style={{ 
+            fontSize: '36px', 
+            fontWeight: '900', 
+            background: 'linear-gradient(135deg, #1e40af, #7c3aed)',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent',
+            marginBottom: '10px',
+            textTransform: 'uppercase',
+            letterSpacing: '1px'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'दिनचर्या प्रबंधन' : 'ROUTINE MANAGEMENT'}
+          </h2>
+          <p style={{ 
+            fontSize: '18px', 
+            color: '#64748b', 
+            margin: 0,
+            fontWeight: '500'
+          }}>
+            {user.preferredLanguage === 'hi' ? 'अपनी दैनिक गतिविधियों को व्यवस्थित करें' : 'Organize your daily activities'}
+          </p>
+        </div>
+
+        {/* Tab Navigation */}
+        <div style={{ 
+          background: 'white', 
+          borderRadius: '20px', 
+          padding: '10px', 
+          marginBottom: '25px',
+          boxShadow: '0 8px 25px rgba(0,0,0,0.1)',
+          border: '2px solid #e5e7eb'
+        }}>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            {[
+              { id: 'medications', label: 'Medications', labelHi: 'दवाइयां', icon: '💊', color: '#dc2626' },
+              { id: 'meals', label: 'Meals', labelHi: 'भोजन', icon: '🍽️', color: '#059669' },
+              { id: 'appointments', label: 'Appointments', labelHi: 'अपॉइंटमेंट', icon: '📅', color: '#2563eb' },
+              { id: 'caregivers', label: 'Caregivers', labelHi: 'देखभालकर्ता', icon: '👥', color: '#7c2d92' }
+            ].map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => setSelectedTab(tab.id as any)}
+                style={{
+                  flex: 1,
+                  background: selectedTab === tab.id ? `${tab.color}15` : 'transparent',
+                  border: selectedTab === tab.id ? `3px solid ${tab.color}` : '2px solid transparent',
+                  borderRadius: '15px',
+                  padding: '15px 10px',
+                  cursor: 'pointer',
+                  transition: 'all 0.3s ease',
+                  textAlign: 'center',
+                  fontSize: '14px',
+                  fontWeight: 'bold',
+                  color: selectedTab === tab.id ? tab.color : '#6b7280'
+                }}
+                onMouseEnter={(e) => {
+                  if (selectedTab !== tab.id) {
+                    e.currentTarget.style.background = `${tab.color}08`;
+                    e.currentTarget.style.borderColor = `${tab.color}40`;
+                  }
+                }}
+                onMouseLeave={(e) => {
+                  if (selectedTab !== tab.id) {
+                    e.currentTarget.style.background = 'transparent';
+                    e.currentTarget.style.borderColor = 'transparent';
+                  }
+                }}
+              >
+                <div style={{ fontSize: '24px', marginBottom: '8px' }}>{tab.icon}</div>
+                <div style={{ textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  {user.preferredLanguage === 'hi' ? tab.labelHi : tab.label}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Tab Content */}
+        <div style={{ 
+          background: 'white', 
+          borderRadius: '20px', 
+          padding: '30px', 
+          boxShadow: '0 10px 30px rgba(0,0,0,0.1)',
+          border: '2px solid #e5e7eb'
+        }}>
+          {/* Medications Tab */}
+          {selectedTab === 'medications' && (
+            <div>
+              <div style={{ textAlign: 'center', marginBottom: '25px' }}>
+                <div style={{ fontSize: '48px', marginBottom: '10px' }}>💊</div>
+                <h3 style={{ 
+                  fontSize: '24px', 
+                  fontWeight: 'bold', 
+                  color: '#dc2626', 
+                  margin: '0 0 10px 0' 
+                }}>
+                  {user.preferredLanguage === 'hi' ? 'दवाई प्रबंधन' : 'MEDICATION MANAGEMENT'}
+                </h3>
+                <div style={{
+                  background: 'linear-gradient(135deg, #fee2e2, #fecaca)',
+                  padding: '8px 20px',
+                  borderRadius: '25px',
+                  display: 'inline-block',
+                  border: '2px solid #f87171'
+                }}>
+                  <span style={{ color: '#991b1b', fontWeight: 'bold' }}>
+                    {medications.filter(m => m.taken.some(t => !t)).length} {user.preferredLanguage === 'hi' ? 'दवाएं बाकी' : 'medications pending'}
+                  </span>
+                </div>
+              </div>
+              
+              <div style={{ display: 'grid', gap: '20px' }}>
+                {medications.map(med => {
+                  const allTaken = med.taken.every(t => t);
+                  const partiallyTaken = med.taken.some(t => t) && !allTaken;
+                  
+                  return (
+                    <div 
+                      key={med.id} 
+                      style={{ 
+                        background: allTaken 
+                          ? 'linear-gradient(135deg, #f0fdf4, #dcfce7)' 
+                          : partiallyTaken
+                          ? 'linear-gradient(135deg, #fefbeb, #fed7aa)'
+                          : 'linear-gradient(135deg, #fef2f2, #fecaca)',
+                        border: allTaken ? '3px solid #22c55e' : partiallyTaken ? '3px solid #f59e0b' : '3px solid #ef4444',
+                        padding: '25px', 
+                        borderRadius: '20px', 
+                        boxShadow: '0 8px 25px rgba(0,0,0,0.1)',
+                        transition: 'all 0.3s ease'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px' }}>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '15px', marginBottom: '10px' }}>
+                            <div style={{ 
+                              fontSize: '36px',
+                              background: allTaken ? '#dcfce7' : partiallyTaken ? '#fed7aa' : '#fee2e2',
+                              padding: '10px',
+                              borderRadius: '15px',
+                              border: allTaken ? '2px solid #22c55e' : partiallyTaken ? '2px solid #f59e0b' : '2px solid #ef4444'
+                            }}>
+                              {med.isInsulin ? '💉' : '💊'}
+                            </div>
+                            <div>
+                              <h4 style={{ 
+                                fontSize: '24px', 
+                                fontWeight: 'bold', 
+                                color: '#1f2937', 
+                                margin: '0 0 5px 0'
+                              }}>
+                                {med.name}
+                              </h4>
+                              <div style={{ display: 'flex', gap: '15px', alignItems: 'center' }}>
+                                <span style={{ 
+                                  background: '#e5e7eb',
+                                  color: '#374151',
+                                  padding: '4px 12px',
+                                  borderRadius: '20px',
+                                  fontSize: '14px',
+                                  fontWeight: 'bold'
+                                }}>
+                                  {med.dosage}
+                                </span>
+                                <span style={{ 
+                                  background: med.category === 'diabetes' ? '#fef3c7' : med.category === 'hypertension' ? '#fee2e2' : '#f3f4f6',
+                                  color: med.category === 'diabetes' ? '#92400e' : med.category === 'hypertension' ? '#991b1b' : '#374151',
+                                  padding: '4px 12px',
+                                  borderRadius: '20px',
+                                  fontSize: '12px',
+                                  fontWeight: 'bold',
+                                  textTransform: 'uppercase'
+                                }}>
+                                  {med.category}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          
+                          <div style={{ marginBottom: '15px' }}>
+                            <p style={{ 
+                              color: '#4b5563', 
+                              fontSize: '14px',
+                              margin: '0 0 8px 0',
+                              fontStyle: 'italic'
+                            }}>
+                              💡 {user.preferredLanguage === 'hi' ? med.instructionsHi : med.instructions}
+                            </p>
+                            
+                            {med.sideEffects && (
+                              <div style={{ 
+                                background: '#fef3c7',
+                                border: '1px solid #fbbf24',
+                                borderRadius: '8px',
+                                padding: '8px',
+                                marginTop: '8px'
+                              }}>
+                                <small style={{ color: '#92400e', fontWeight: 'bold' }}>
+                                  ⚠️ {user.preferredLanguage === 'hi' ? 'संभावित दुष्प्रभाव:' : 'Possible side effects:'} {med.sideEffects.join(', ')}
+                                </small>
+                              </div>
+                            )}
+                          </div>
+                          
+                          {/* Multiple Timing Support */}
+                          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${med.timings.length}, 1fr)`, gap: '10px' }}>
+                            {med.timings.map((time, index) => (
+                              <div key={index} style={{ textAlign: 'center' }}>
+                                <div style={{
+                                  background: med.taken[index] ? '#dcfce7' : '#fee2e2',
+                                  padding: '12px 16px',
+                                  borderRadius: '15px',
+                                  border: med.taken[index] ? '2px solid #22c55e' : '2px solid #ef4444',
+                                  marginBottom: '8px'
+                                }}>
+                                  <div style={{ 
+                                    color: med.taken[index] ? '#059669' : '#dc2626', 
+                                    fontWeight: 'bold', 
+                                    fontSize: '18px' 
+                                  }}>
+                                    {time}
+                                  </div>
+                                  <div style={{ fontSize: '12px', color: '#6b7280' }}>
+                                    {index === 0 ? (user.preferredLanguage === 'hi' ? 'सुबह' : 'Morning') :
+                                     index === 1 ? (user.preferredLanguage === 'hi' ? 'दोपहर' : 'Afternoon') :
+                                     (user.preferredLanguage === 'hi' ? 'शाम' : 'Evening')}
+                                  </div>
+                                </div>
+                                <button
+                                  onClick={() => toggleMedication(med.id, index)}
+                                  style={{
+                                    background: med.taken[index] 
+                                      ? 'linear-gradient(135deg, #6b7280, #4b5563)' 
+                                      : 'linear-gradient(135deg, #16a34a, #15803d)',
+                                    color: 'white',
+                                    border: 'none',
+                                    borderRadius: '8px',
+                                    padding: '8px 12px',
+                                    cursor: 'pointer',
+                                    fontSize: '12px',
+                                    fontWeight: 'bold',
+                                    width: '100%',
+                                    textTransform: 'uppercase'
+                                  }}
+                                >
+                                  {med.taken[index] ? 
+                                    (user.preferredLanguage === 'hi' ? '↶ वापस' : '↶ UNDO') : 
+                                    (user.preferredLanguage === 'hi' ? '✓ लिया' : '✓ TAKEN')
+                                  }
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Meals Tab */}
+          {selectedTab === 'meals' && (
+            <div>
+              <div style={{ textAlign: 'center', marginBottom: '25px' }}>
+                <div style={{ fontSize: '48px', marginBottom: '10px' }}>🍽️</div>
+                <h3 style={{ 
+                  fontSize: '24px', 
+                  fontWeight: 'bold', 
+                  color: '#059669', 
+                  margin: '0 0 10px 0' 
+                }}>
+                  {user.preferredLanguage === 'hi' ? 'भोजन प्रबंधन' : 'MEAL MANAGEMENT'}
+                </h3>
+                <div style={{
+                  background: 'linear-gradient(135deg, #f0fdf4, #dcfce7)',
+                  padding: '8px 20px',
+                  borderRadius: '25px',
+                  display: 'inline-block',
+                  border: '2px solid #22c55e'
+                }}>
+                  <span style={{ color: '#166534', fontWeight: 'bold' }}>
+                    {meals.filter(m => m.completed).length}/{meals.length} {user.preferredLanguage === 'hi' ? 'भोजन पूरा' : 'meals completed'}
+                  </span>
+                </div>
+              </div>
+              
+              <div style={{ display: 'grid', gap: '20px' }}>
+                {meals.map(meal => (
+                  <div 
+                    key={meal.id} 
+                    style={{ 
+                      background: meal.completed 
+                        ? 'linear-gradient(135deg, #f0fdf4, #dcfce7)' 
+                        : 'linear-gradient(135deg, #fefbeb, #fed7aa)',
+                      border: meal.completed ? '3px solid #22c55e' : '3px solid #f59e0b',
+                      padding: '25px', 
+                      borderRadius: '20px', 
+                      boxShadow: '0 8px 25px rgba(0,0,0,0.1)',
+                      transition: 'all 0.3s ease'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flex: 1 }}>
+                        <div style={{ 
+                          fontSize: '48px',
+                          background: meal.completed ? '#dcfce7' : '#fed7aa',
+                          padding: '15px',
+                          borderRadius: '20px',
+                          border: meal.completed ? '2px solid #22c55e' : '2px solid #f59e0b'
+                        }}>
+                          {meal.completed ? '✅' : '🍽️'}
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <h4 style={{ 
+                            fontSize: '22px', 
+                            fontWeight: 'bold', 
+                            color: '#1f2937', 
+                            margin: '0 0 8px 0'
+                          }}>
+                            {user.preferredLanguage === 'hi' ? meal.nameHi : meal.name}
+                          </h4>
+                          <p style={{ 
+                            color: '#6b7280', 
+                            fontSize: '16px',
+                            margin: '0 0 8px 0'
+                          }}>
+                            {user.preferredLanguage === 'hi' ? meal.descriptionHi : meal.description}
+                          </p>
+                          <div style={{ display: 'flex', gap: '15px', alignItems: 'center' }}>
+                            <div style={{
+                              background: '#e5e7eb',
+                              color: '#374151',
+                              padding: '6px 12px',
+                              borderRadius: '20px',
+                              fontSize: '14px',
+                              fontWeight: 'bold'
+                            }}>
+                              🕒 {meal.time}
+                            </div>
+                            {meal.calories && (
+                              <div style={{
+                                background: '#fef3c7',
+                                color: '#92400e',
+                                padding: '6px 12px',
+                                borderRadius: '20px',
+                                fontSize: '14px',
+                                fontWeight: 'bold'
+                              }}>
+                                🔥 {meal.calories} cal
+                              </div>
+                            )}
+                            {meal.customizable && (
+                              <div style={{
+                                background: '#e0f2fe',
+                                color: '#0369a1',
+                                padding: '6px 12px',
+                                borderRadius: '20px',
+                                fontSize: '12px',
+                                fontWeight: 'bold'
+                              }}>
+                                🔧 {user.preferredLanguage === 'hi' ? 'अनुकूलन योग्य' : 'Customizable'}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => toggleMeal(meal.id)}
+                        style={{
+                          background: meal.completed 
+                            ? 'linear-gradient(135deg, #6b7280, #4b5563)' 
+                            : 'linear-gradient(135deg, #16a34a, #15803d)',
+                          color: 'white',
+                          border: 'none',
+                          borderRadius: '12px',
+                          padding: '15px 20px',
+                          cursor: 'pointer',
+                          fontSize: '14px',
+                          fontWeight: 'bold',
+                          textTransform: 'uppercase',
+                          minWidth: '100px'
+                        }}
+                      >
+                        {meal.completed ? 
+                          (user.preferredLanguage === 'hi' ? '↶ वापस' : '↶ UNDO') : 
+                          (user.preferredLanguage === 'hi' ? '✓ पूरा' : '✓ DONE')
+                        }
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Appointments Tab */}
+          {selectedTab === 'appointments' && (
+            <div>
+              <div style={{ textAlign: 'center', marginBottom: '25px' }}>
+                <div style={{ fontSize: '48px', marginBottom: '10px' }}>📅</div>
+                <h3 style={{ 
+                  fontSize: '24px', 
+                  fontWeight: 'bold', 
+                  color: '#2563eb', 
+                  margin: '0 0 10px 0' 
+                }}>
+                  {user.preferredLanguage === 'hi' ? 'अपॉइंटमेंट प्रबंधन' : 'APPOINTMENT MANAGEMENT'}
+                </h3>
+                <div style={{
+                  background: 'linear-gradient(135deg, #eff6ff, #dbeafe)',
+                  padding: '8px 20px',
+                  borderRadius: '25px',
+                  display: 'inline-block',
+                  border: '2px solid #60a5fa'
+                }}>
+                  <span style={{ color: '#1e40af', fontWeight: 'bold' }}>
+                    {appointments.filter(a => !a.completed).length} {user.preferredLanguage === 'hi' ? 'आगामी अपॉइंटमेंट' : 'upcoming appointments'}
+                  </span>
+                </div>
+              </div>
+              
+              <div style={{ display: 'grid', gap: '20px' }}>
+                {appointments.map(apt => {
+                  const isOverdue = apt.date < new Date() && !apt.completed;
+                  const isToday = apt.date.toDateString() === new Date().toDateString();
+                  
+                  return (
+                    <div 
+                      key={apt.id} 
+                      style={{ 
+                        background: apt.completed
+                          ? 'linear-gradient(135deg, #f0fdf4, #dcfce7)'
+                          : isOverdue
+                          ? 'linear-gradient(135deg, #fef2f2, #fecaca)'
+                          : isToday
+                          ? 'linear-gradient(135deg, #fefbeb, #fed7aa)'
+                          : 'linear-gradient(135deg, #eff6ff, #dbeafe)',
+                        border: apt.completed ? '3px solid #22c55e' : isOverdue ? '3px solid #ef4444' : isToday ? '3px solid #f59e0b' : '3px solid #3b82f6',
+                        padding: '25px', 
+                        borderRadius: '20px', 
+                        boxShadow: '0 8px 25px rgba(0,0,0,0.1)',
+                        transition: 'all 0.3s ease'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '20px', marginBottom: '15px' }}>
+                        <div style={{ 
+                          fontSize: '48px',
+                          background: apt.completed ? '#dcfce7' : isOverdue ? '#fee2e2' : isToday ? '#fed7aa' : '#dbeafe',
+                          padding: '15px',
+                          borderRadius: '20px',
+                          border: apt.completed ? '2px solid #22c55e' : isOverdue ? '2px solid #ef4444' : isToday ? '2px solid #f59e0b' : '2px solid #3b82f6'
+                        }}>
+                          {apt.type === 'doctor' ? '👨‍⚕️' : apt.type === 'lab_test' ? '🧪' : '🔬'}
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <h4 style={{ 
+                            fontSize: '20px', 
+                            fontWeight: 'bold', 
+                            color: '#1f2937', 
+                            margin: '0 0 5px 0'
+                          }}>
+                            {user.preferredLanguage === 'hi' ? apt.titleHi : apt.title}
+                          </h4>
+                          <p style={{ color: '#4b5563', fontSize: '16px', margin: '0 0 5px 0' }}>
+                            👨‍⚕️ {apt.doctorName}
+                            {apt.specialization && (
+                              <span style={{ color: '#6b7280', fontSize: '14px', marginLeft: '10px' }}>
+                                ({apt.specialization})
+                              </span>
+                            )}
+                          </p>
+                          <div style={{ display: 'flex', gap: '15px', alignItems: 'center', marginBottom: '10px' }}>
+                            <div style={{
+                              background: '#f3f4f6',
+                              color: '#374151',
+                              padding: '6px 12px',
+                              borderRadius: '20px',
+                              fontSize: '14px',
+                              fontWeight: 'bold'
+                            }}>
+                              📅 {apt.date.toLocaleDateString()}
+                            </div>
+                            <div style={{
+                              background: '#e5e7eb',
+                              color: '#374151',
+                              padding: '6px 12px',
+                              borderRadius: '20px',
+                              fontSize: '14px',
+                              fontWeight: 'bold'
+                            }}>
+                              🕒 {apt.time}
+                            </div>
+                          </div>
+                          <p style={{ color: '#6b7280', fontSize: '14px', margin: '0 0 8px 0' }}>
+                            📍 {apt.location}
+                          </p>
+                          {apt.notes && (
+                            <div style={{
+                              background: '#fef3c7',
+                              border: '1px solid #fbbf24',
+                              borderRadius: '8px',
+                              padding: '8px',
+                              marginTop: '8px'
+                            }}>
+                              <small style={{ color: '#92400e', fontStyle: 'italic' }}>
+                                📝 {apt.notes}
+                              </small>
+                            </div>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          {apt.reminder && (
+                            <div style={{
+                              background: '#dbeafe',
+                              color: '#1e40af',
+                              padding: '8px',
+                              borderRadius: '8px',
+                              fontSize: '12px',
+                              fontWeight: 'bold',
+                              textAlign: 'center'
+                            }}>
+                              🔔 {user.preferredLanguage === 'hi' ? 'रिमाइंडर चालू' : 'Reminder ON'}
+                            </div>
+                          )}
+                          {isToday && (
+                            <div style={{
+                              background: '#fed7aa',
+                              color: '#92400e',
+                              padding: '8px',
+                              borderRadius: '8px',
+                              fontSize: '12px',
+                              fontWeight: 'bold',
+                              textAlign: 'center'
+                            }}>
+                              🔥 {user.preferredLanguage === 'hi' ? 'आज है!' : 'TODAY!'}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Caregivers Tab */}
+          {selectedTab === 'caregivers' && (
+            <div>
+              <div style={{ textAlign: 'center', marginBottom: '25px' }}>
+                <div style={{ fontSize: '48px', marginBottom: '10px' }}>👥</div>
+                <h3 style={{ 
+                  fontSize: '24px', 
+                  fontWeight: 'bold', 
+                  color: '#7c2d92', 
+                  margin: '0 0 10px 0' 
+                }}>
+                  {user.preferredLanguage === 'hi' ? 'देखभालकर्ता प्रबंधन' : 'CAREGIVER MANAGEMENT'}
+                </h3>
+                <div style={{
+                  background: 'linear-gradient(135deg, #faf5ff, #e9d5ff)',
+                  padding: '8px 20px',
+                  borderRadius: '25px',
+                  display: 'inline-block',
+                  border: '2px solid #a855f7'
+                }}>
+                  <span style={{ color: '#7c2d92', fontWeight: 'bold' }}>
+                    {caregivers.filter(c => c.available24x7).length} {user.preferredLanguage === 'hi' ? '24x7 उपलब्ध' : 'available 24x7'}
+                  </span>
+                </div>
+              </div>
+              
+              <div style={{ display: 'grid', gap: '20px' }}>
+                {caregivers.map(caregiver => (
+                  <div 
+                    key={caregiver.id} 
+                    style={{ 
+                      background: caregiver.priority === 'primary' 
+                        ? 'linear-gradient(135deg, #fef2f2, #fecaca)' 
+                        : caregiver.priority === 'emergency'
+                        ? 'linear-gradient(135deg, #fff7ed, #fed7aa)'
+                        : 'linear-gradient(135deg, #f8fafc, #e2e8f0)',
+                      border: caregiver.priority === 'primary' ? '3px solid #ef4444' : 
+                              caregiver.priority === 'emergency' ? '3px solid #f59e0b' : '3px solid #64748b',
+                      padding: '25px', 
+                      borderRadius: '20px', 
+                      boxShadow: '0 8px 25px rgba(0,0,0,0.1)',
+                      transition: 'all 0.3s ease'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flex: 1 }}>
+                        <div style={{ 
+                          fontSize: '48px',
+                          background: caregiver.priority === 'primary' ? '#fee2e2' : 
+                                     caregiver.priority === 'emergency' ? '#fed7aa' : '#f1f5f9',
+                          padding: '15px',
+                          borderRadius: '20px',
+                          border: caregiver.priority === 'primary' ? '2px solid #ef4444' : 
+                                  caregiver.priority === 'emergency' ? '2px solid #f59e0b' : '2px solid #64748b'
+                        }}>
+                          {caregiver.priority === 'primary' ? '👨‍👩‍👧‍👦' : 
+                           caregiver.priority === 'emergency' ? '👨‍⚕️' : '👤'}
+                        </div>
+                        <div style={{ flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '15px', marginBottom: '8px' }}>
+                            <h4 style={{ 
+                              fontSize: '22px', 
+                              fontWeight: 'bold', 
+                              color: '#1f2937', 
+                              margin: 0
+                            }}>
+                              {caregiver.name}
+                            </h4>
+                            <div style={{
+                              background: caregiver.priority === 'primary' ? '#fee2e2' : 
+                                         caregiver.priority === 'emergency' ? '#fed7aa' : '#f1f5f9',
+                              color: caregiver.priority === 'primary' ? '#991b1b' : 
+                                     caregiver.priority === 'emergency' ? '#92400e' : '#475569',
+                              padding: '4px 12px',
+                              borderRadius: '20px',
+                              fontSize: '12px',
+                              fontWeight: 'bold',
+                              textTransform: 'uppercase'
+                            }}>
+                              {caregiver.priority}
+                            </div>
+                          </div>
+                          
+                          <p style={{ 
+                            color: '#6b7280', 
+                            fontSize: '16px',
+                            margin: '0 0 8px 0',
+                            fontWeight: '500'
+                          }}>
+                            {user.preferredLanguage === 'hi' ? caregiver.relationshipHi : caregiver.relationship}
+                          </p>
+                          
+                          <div style={{ display: 'flex', gap: '15px', marginBottom: '10px' }}>
+                            <div style={{
+                              background: '#e5e7eb',
+                              color: '#374151',
+                              padding: '6px 12px',
+                              borderRadius: '20px',
+                              fontSize: '14px',
+                              fontWeight: 'bold'
+                            }}>
+                              📞 {caregiver.phone}
+                            </div>
+                            {caregiver.available24x7 && (
+                              <div style={{
+                                background: '#dcfce7',
+                                color: '#166534',
+                                padding: '6px 12px',
+                                borderRadius: '20px',
+                                fontSize: '12px',
+                                fontWeight: 'bold'
+                              }}>
+                                🌙 {user.preferredLanguage === 'hi' ? '24x7 उपलब्ध' : '24x7 Available'}
+                              </div>
+                            )}
+                          </div>
+                          
+                          {caregiver.email && (
+                            <p style={{ color: '#6b7280', fontSize: '14px', margin: '0 0 5px 0' }}>
+                              📧 {caregiver.email}
+                            </p>
+                          )}
+                          {caregiver.address && (
+                            <p style={{ color: '#6b7280', fontSize: '14px', margin: 0 }}>
+                              📍 {caregiver.address}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        <button
+                          onClick={() => {
+                            alert(`${user.preferredLanguage === 'hi' ? 'कॉल कर रहे हैं' : 'Calling'} ${caregiver.name}...`);
+                          }}
+                          style={{
+                            background: 'linear-gradient(135deg, #22c55e, #16a34a)',
+                            color: 'white',
+                            border: 'none',
+                            borderRadius: '10px',
+                            padding: '10px 15px',
+                            cursor: 'pointer',
+                            fontSize: '14px',
+                            fontWeight: 'bold',
+                            textTransform: 'uppercase'
+                          }}
+                        >
+                          📞 {user.preferredLanguage === 'hi' ? 'कॉल करें' : 'CALL'}
+                        </button>
+                        {caregiver.email && (
+                          <button
+                            onClick={() => {
+                              alert(`${user.preferredLanguage === 'hi' ? 'ईमेल भेज रहे हैं' : 'Sending email to'} ${caregiver.name}...`);
+                            }}
+                            style={{
+                              background: 'linear-gradient(135deg, #3b82f6, #2563eb)',
+                              color: 'white',
+                              border: 'none',
+                              borderRadius: '10px',
+                              padding: '10px 15px',
+                              cursor: 'pointer',
+                              fontSize: '14px',
+                              fontWeight: 'bold',
+                              textTransform: 'uppercase'
+                            }}
+                          >
+                            📧 {user.preferredLanguage === 'hi' ? 'ईमेल' : 'EMAIL'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const TrackingPage = () => (
+    <div style={{ padding: '20px' }}>
+      <div style={{ background: 'white', padding: '25px', borderRadius: '15px', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
+        <h2 style={{ fontSize: '28px', fontWeight: 'bold', color: '#1f2937', marginBottom: '20px', textAlign: 'center' }}>
+          {user.preferredLanguage === 'hi' ? '📊 स्वास्थ्य ट्रैकिंग' : '📊 Health Tracking'}
+        </h2>
+        
+        {/* Mood Selection - Dynamic */}
+        <div style={{ background: '#f9fafb', padding: '20px', borderRadius: '12px', marginBottom: '20px', textAlign: 'center' }}>
+          <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: '#1f2937', marginBottom: '15px' }}>
+            {user.preferredLanguage === 'hi' ? '😊 आज कैसा महसूस कर रहे हैं?' : '😊 How are you feeling today?'}
+          </h3>
+          {currentMood && (
+            <p style={{ fontSize: '16px', color: '#059669', marginBottom: '15px' }}>
+              {user.preferredLanguage === 'hi' ? `चुना गया मूड: ${currentMood}` : `Selected mood: ${currentMood}`}
+            </p>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'center', gap: '20px' }}>
+            {['😊', '😐', '☹️'].map(mood => (
+              <button
+                key={mood}
+                style={{
+                  fontSize: '48px',
+                  background: currentMood === mood ? '#dbeafe' : '#f3f4f6',
+                  border: currentMood === mood ? '3px solid #3b82f6' : '2px solid #d1d5db',
+                  borderRadius: '12px',
+                  padding: '15px',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.transform = 'scale(1.1)';
+                  e.currentTarget.style.borderColor = '#3b82f6';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.transform = 'scale(1)';
+                  e.currentTarget.style.borderColor = currentMood === mood ? '#3b82f6' : '#d1d5db';
+                }}
+                onClick={() => recordMood(mood)}
+              >
+                {mood}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: '40px', marginTop: '10px' }}>
+            <span style={{ color: '#6b7280' }}>{user.preferredLanguage === 'hi' ? 'अच्छा' : 'Good'}</span>
+            <span style={{ color: '#6b7280' }}>{user.preferredLanguage === 'hi' ? 'ठीक' : 'Okay'}</span>
+            <span style={{ color: '#6b7280' }}>{user.preferredLanguage === 'hi' ? 'बुरा' : 'Bad'}</span>
+          </div>
+        </div>
+
+        {/* Health Stats - Dynamic */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '15px' }}>
+          {healthStats.map(stat => {
+            const getStatInfo = (type: string) => {
+              if (type.includes('bp_')) return { bg: '#fef2f2', border: '#fecaca', text: '#991b1b', value: '#dc2626', icon: '❤️', label: { en: 'Blood Pressure', hi: 'ब्लड प्रेशर' } };
+              if (type.includes('glucose_')) return { bg: '#eff6ff', border: '#bfdbfe', text: '#1e40af', value: '#2563eb', icon: '🩸', label: { en: 'Blood Glucose', hi: 'ब्लड ग्लूकोज' } };
+              if (type === 'weight') return { bg: '#f0fdf4', border: '#bbf7d0', text: '#166534', value: '#16a34a', icon: '⚖️', label: { en: 'Weight', hi: 'वजन' } };
+              if (type === 'heart_rate') return { bg: '#fef7ee', border: '#fed7aa', text: '#9a3412', value: '#ea580c', icon: '💓', label: { en: 'Heart Rate', hi: 'हृदय गति' } };
+              if (type === 'spo2') return { bg: '#ecfdf5', border: '#bbf7d0', text: '#166534', value: '#16a34a', icon: '🫁', label: { en: 'SpO2', hi: 'ऑक्सीजन' } };
+              if (type === 'temperature') return { bg: '#fef3c7', border: '#fde047', text: '#a16207', value: '#ca8a04', icon: '🌡️', label: { en: 'Temperature', hi: 'तापमान' } };
+              return { bg: '#f8fafc', border: '#e2e8f0', text: '#475569', value: '#64748b', icon: '📊', label: { en: 'Health Stat', hi: 'स्वास्थ्य आंकड़े' } };
+            };
+            
+            const statInfo = getStatInfo(stat.type);
+
+            return (
+              <div key={stat.id} style={{ background: statInfo.bg, border: `2px solid ${statInfo.border}`, borderRadius: '12px', padding: '20px', textAlign: 'center' }}>
+                <h4 style={{ fontSize: '18px', fontWeight: 'bold', color: statInfo.text }}>
+                  {statInfo.icon} {user.preferredLanguage === 'hi' ? statInfo.label.hi : statInfo.label.en}
+                </h4>
+                <p style={{ fontSize: '24px', fontWeight: 'bold', color: statInfo.value, margin: '10px 0' }}>
+                  {stat.value} {stat.unit}
+                </p>
+                <small style={{ color: '#6b7280' }}>
+                  {user.preferredLanguage === 'hi' ? 'सामान्य रेंज' : 'Normal Range'}
+                </small>
+                <div style={{ marginTop: '10px' }}>
+                  <small style={{ color: '#6b7280' }}>
+                    {stat.date.toLocaleDateString()}
+                  </small>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Quick Add Health Reading */}
+        <div style={{ marginTop: '20px', background: '#f9fafb', padding: '20px', borderRadius: '12px' }}>
+          <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#1f2937', marginBottom: '15px' }}>
+            {user.preferredLanguage === 'hi' ? '➕ नई रीडिंग जोड़ें' : '➕ Add New Reading'}
+          </h3>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              onClick={() => {
+                const systolic = prompt(user.preferredLanguage === 'hi' ? 'सिस्टोलिक BP (जैसे 120):' : 'Systolic BP (e.g., 120):');
+                if (systolic) addHealthReading('bp_systolic', systolic);
+              }}
+              style={{
+                background: '#fef2f2',
+                border: '2px solid #fecaca',
+                borderRadius: '8px',
+                padding: '10px 15px',
+                cursor: 'pointer',
+                color: '#991b1b',
+                fontWeight: 'bold'
+              }}
+            >
+              ❤️ {user.preferredLanguage === 'hi' ? 'BP जोड़ें' : 'Add BP'}
+            </button>
+            <button
+              onClick={() => {
+                const glucose = prompt(user.preferredLanguage === 'hi' ? 'ब्लड ग्लूकोज (जैसे 95 mg/dL):' : 'Blood Glucose (e.g., 95 mg/dL):');
+                if (glucose) addHealthReading('glucose_fasting', glucose);
+              }}
+              style={{
+                background: '#eff6ff',
+                border: '2px solid #bfdbfe',
+                borderRadius: '8px',
+                padding: '10px 15px',
+                cursor: 'pointer',
+                color: '#1e40af',
+                fontWeight: 'bold'
+              }}
+            >
+              🩸 {user.preferredLanguage === 'hi' ? 'ग्लूकोज जोड़ें' : 'Add Glucose'}
+            </button>
+            <button
+              onClick={() => {
+                const weight = prompt(user.preferredLanguage === 'hi' ? 'वजन (जैसे 65 kg):' : 'Weight (e.g., 65 kg):');
+                if (weight) addHealthReading('weight', weight);
+              }}
+              style={{
+                background: '#f0fdf4',
+                border: '2px solid #bbf7d0',
+                borderRadius: '8px',
+                padding: '10px 15px',
+                cursor: 'pointer',
+                color: '#166534',
+                fontWeight: 'bold'
+              }}
+            >
+              ⚖️ {user.preferredLanguage === 'hi' ? 'वजन जोड़ें' : 'Add Weight'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const AlertsPage = () => (
+    <div style={{ padding: '20px' }}>
+      <div style={{ background: 'white', padding: '25px', borderRadius: '15px', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
+        <h2 style={{ fontSize: '28px', fontWeight: 'bold', color: '#1f2937', marginBottom: '20px', textAlign: 'center' }}>
+          {user.preferredLanguage === 'hi' ? '🔔 अलर्ट और रिमाइंडर' : '🔔 Alerts & Reminders'}
+        </h2>
+        
+        {/* Upcoming Reminders - Dynamic */}
+        <div style={{ background: '#fef7ee', border: '2px solid #fed7aa', borderRadius: '12px', padding: '20px', marginBottom: '20px' }}>
+          <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: '#9a3412', marginBottom: '15px' }}>
+            ⏰ {user.preferredLanguage === 'hi' ? 'आगामी रिमाइंडर' : 'Upcoming Reminders'}
+          </h3>
+          
+          {pendingMedications.map(med => {
+            const nextIndex = med.taken.findIndex(t => !t);
+            const nextTime = med.timings[nextIndex] || med.timings[0];
+            
+            return (
+              <div key={med.id} style={{ background: 'white', padding: '15px', borderRadius: '8px', marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <strong style={{ color: '#1f2937' }}>💊 {med.name}</strong>
+                  <p style={{ color: '#6b7280', margin: '5px 0' }}>{med.dosage}</p>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <span style={{ color: '#dc2626', fontWeight: 'bold', fontSize: '18px' }}>{nextTime}</span>
+                  <br />
+                  <button
+                    onClick={() => toggleMedication(med.id, nextIndex)}
+                    style={{
+                      background: '#16a34a',
+                      color: 'white',
+                      border: 'none',
+                      borderRadius: '4px',
+                      padding: '4px 8px',
+                      cursor: 'pointer',
+                      fontSize: '10px',
+                      marginTop: '5px'
+                    }}
+                  >
+                    {user.preferredLanguage === 'hi' ? 'लिया' : 'Mark Taken'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
+          {pendingMedications.length === 0 && (
+            <div style={{ textAlign: 'center', padding: '20px', color: '#059669' }}>
+              <p style={{ fontSize: '18px', fontWeight: 'bold' }}>
+                🎉 {user.preferredLanguage === 'hi' ? 'आज की सभी दवाएं पूरी!' : 'All medications completed for today!'}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Emergency Contact Info */}
+        <div style={{ background: '#fef2f2', border: '2px solid #fecaca', borderRadius: '12px', padding: '20px' }}>
+          <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: '#991b1b', marginBottom: '15px' }}>
+            🚨 {user.preferredLanguage === 'hi' ? 'आपातकालीन जानकारी' : 'Emergency Information'}
+          </h3>
+          <p style={{ color: '#7f1d1d', marginBottom: '10px' }}>
+            {user.preferredLanguage === 'hi'
+              ? 'यदि आप रिमाइंडर मिस करते हैं, तो आपके देखभालकर्ता को स्वचालित रूप से सूचना भेजी जाएगी।'
+              : 'If you miss reminders, your caregivers will be notified automatically via WhatsApp.'}
+          </p>
+          <p style={{ color: '#991b1b', fontSize: '16px' }}>
+            <strong>{user.preferredLanguage === 'hi' ? 'प्राथमिक संपर्क:' : 'Primary Contact:'}</strong> Rajesh Sharma - +91-9876543211
+          </p>
+          <p style={{ color: '#991b1b', fontSize: '14px', marginTop: '10px' }}>
+            <strong>{user.preferredLanguage === 'hi' ? 'अंतिम संपर्क:' : 'Last Contact:'}</strong> {new Date().toLocaleDateString()} - {user.preferredLanguage === 'hi' ? 'सब ठीक है' : 'All OK'}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderCurrentPage = () => {
+    switch (currentPage) {
+      case 'routine':
+        return <RoutinePage />;
+      case 'tracking':
+        return <TrackingPage />;
+      case 'alerts':
+        return <AlertsPage />;
+      default:
+        return <HomePage />;
+    }
+  };
+
+  return (
+    <div style={{ minHeight: '100vh', background: '#f9fafb' }}>
+      {/* Header */}
+      <header style={{ background: 'white', padding: '20px', borderBottom: '2px solid #e5e7eb', boxShadow: '0 2px 4px rgba(0,0,0,0.05)' }}>
+        <div style={{ maxWidth: '1200px', margin: '0 auto', textAlign: 'center' }}>
+          <h1 style={{ fontSize: '32px', fontWeight: 'bold', color: '#1f2937', margin: '0 0 10px 0' }}>
+            🏥 AI Health Companion
+          </h1>
+          <p style={{ fontSize: '18px', color: '#6b7280', margin: 0 }}>
+            AI-Enabled Self Care & Remote Monitoring System
+          </p>
+          <p style={{ fontSize: '14px', color: '#9ca3af', margin: '5px 0 0 0' }}>
+            {user.preferredLanguage === 'hi' ? `स्वागत ${user.name} | आज: ${new Date().toLocaleDateString()}` : `Welcome ${user.name} | Today: ${new Date().toLocaleDateString()}`}
+          </p>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main style={{ maxWidth: '1200px', margin: '0 auto', paddingBottom: '100px' }}>
+        {renderCurrentPage()}
+      </main>
+
+      {/* Bottom Navigation */}
+      <nav style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: 'white', borderTop: '2px solid #e5e7eb', padding: '10px 0' }}>
+        <div style={{ maxWidth: '1200px', margin: '0 auto', display: 'flex', justifyContent: 'space-around' }}>
+          {[
+            { id: 'home', label: 'Home', labelHi: 'होम', icon: '🏠' },
+            { id: 'routine', label: 'Routine', labelHi: 'दिनचर्या', icon: '📋' },
+            { id: 'tracking', label: 'Tracking', labelHi: 'ट्रैकिंग', icon: '📊' },
+            { id: 'alerts', label: 'Alerts', labelHi: 'अलर्ट', icon: '🔔' }
+          ].map(item => (
+            <button
+              key={item.id}
+              onClick={() => setCurrentPage(item.id)}
+              style={{
+                background: currentPage === item.id ? '#eff6ff' : 'transparent',
+                border: currentPage === item.id ? '2px solid #bfdbfe' : '2px solid transparent',
+                borderRadius: '12px',
+                padding: '15px',
+                cursor: 'pointer',
+                transition: 'all 0.2s',
+                textAlign: 'center',
+                minWidth: '80px'
+              }}
+            >
+              <div style={{ fontSize: '24px', marginBottom: '5px' }}>{item.icon}</div>
+              <div style={{ fontSize: '14px', fontWeight: 'bold', color: currentPage === item.id ? '#1e40af' : '#6b7280' }}>
+                {user.preferredLanguage === 'hi' ? item.labelHi : item.label}
+              </div>
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      {/* Emergency Button */}
+      <button
+        onClick={handleEmergencyClick}
+        style={{
+          position: 'fixed',
+          top: '20px',
+          right: '20px',
+          width: '70px',
+          height: '70px',
+          background: 'linear-gradient(135deg, #dc2626, #ef4444)',
+          border: 'none',
+          borderRadius: '50%',
+          color: 'white',
+          fontSize: '28px',
+          cursor: 'pointer',
+          boxShadow: '0 6px 20px rgba(220, 38, 38, 0.4)',
+          transition: 'all 0.2s',
+          zIndex: 1000,
+          animation: pendingMedications.length > 2 ? 'pulse 2s infinite' : 'none'
+        }}
+        onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.1)'}
+        onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
+        title={user.preferredLanguage === 'hi' ? 'आपातकालीन बटन' : 'Emergency Button'}
+      >
+        🚨
+      </button>
+
+      {/* Floating Chat Button */}
+      {!isChatOpen && (
+        <button
+          onClick={() => setIsChatOpen(true)}
+          style={{
+            position: 'fixed',
+            bottom: '120px',
+            right: '20px',
+            width: '60px',
+            height: '60px',
+            background: '#2563eb',
+            border: 'none',
+            borderRadius: '50%',
+            color: 'white',
+            fontSize: '24px',
+            cursor: 'pointer',
+            boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)',
+            transition: 'all 0.2s',
+            zIndex: 999
+          }}
+          onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.1)'}
+          onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
+          title={user.preferredLanguage === 'hi' ? 'चैटबॉट खोलें' : 'Open Chatbot'}
+        >
+          💬
+          {chatMessages.length > 0 && (
+            <span style={{
+              position: 'absolute',
+              top: '-5px',
+              right: '-5px',
+              background: '#dc2626',
+              color: 'white',
+              borderRadius: '50%',
+              width: '20px',
+              height: '20px',
+              fontSize: '12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}>
+              {chatMessages.length}
+            </span>
+          )}
+        </button>
+      )}
+
+      {/* Chat Component */}
+        <ChatComponent
+        isOpen={isChatOpen}
+        onClose={() => setIsChatOpen(false)}
+        messages={chatMessages}
+        input={chatInput}
+        onInputChange={setChatInput}
+        onSendMessage={handleSendMessage}
+        userLanguage={user.preferredLanguage}
+        messagesEndRef={messagesEndRef}
+        voiceSettings={voiceSettings}
+        onVoiceSettingsChange={setVoiceSettings}
+        isListening={isListening}
+        onStartListening={startListening}
+        onStopListening={stopListening}
+      />
+
+      {/* Emergency Confirmation Modal */}
+      {showEmergencyConfirm && (
+        <div style={{ 
+          position: 'fixed', 
+          top: 0, 
+          left: 0, 
+          right: 0, 
+          bottom: 0, 
+          background: 'rgba(0,0,0,0.5)', 
+          display: 'flex', 
+          alignItems: 'center', 
+          justifyContent: 'center',
+          zIndex: 2000
+        }}>
+          <div style={{ 
+            background: 'white', 
+            padding: '40px', 
+            borderRadius: '15px', 
+            maxWidth: '400px', 
+            textAlign: 'center',
+            border: '3px solid #fecaca',
+            animation: 'shake 0.5s ease-in-out'
+          }}>
+            <div style={{ fontSize: '64px', marginBottom: '20px' }}>⚠️</div>
+            <h3 style={{ fontSize: '24px', fontWeight: 'bold', color: '#1f2937', marginBottom: '15px' }}>
+              {user.preferredLanguage === 'hi' ? 'आपातकालीन पुष्टि' : 'Emergency Confirmation'}
+            </h3>
+            <p style={{ fontSize: '18px', color: '#6b7280', marginBottom: '25px' }}>
+              {user.preferredLanguage === 'hi'
+                ? 'क्या आप वाकई आपातकालीन सेवाओं को कॉल करना चाहते हैं?'
+                : 'Are you sure you want to call emergency services?'}
+            </p>
+            
+            <div style={{ display: 'flex', gap: '15px' }}>
+              <button
+                onClick={confirmEmergency}
+                style={{
+                  flex: 1,
+                  background: '#dc2626',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: '8px',
+                  padding: '15px',
+                  fontSize: '18px',
+                  fontWeight: 'bold',
+                  cursor: 'pointer'
+                }}
+              >
+                {user.preferredLanguage === 'hi' ? '📞 हाँ, कॉल करें' : '📞 Yes, Call Now'}
+              </button>
+              
+              <button
+                onClick={() => setShowEmergencyConfirm(false)}
+                style={{
+                  flex: 1,
+                  background: '#6b7280',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: '8px',
+                  padding: '15px',
+                  fontSize: '18px',
+                  fontWeight: 'bold',
+                  cursor: 'pointer'
+                }}
+              >
+                {user.preferredLanguage === 'hi' ? '❌ रद्द करें' : '❌ Cancel'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add some CSS animations */}
+      <style>{`
+        @keyframes pulse {
+          0% { box-shadow: 0 6px 20px rgba(220, 38, 38, 0.4); }
+          50% { box-shadow: 0 6px 20px rgba(220, 38, 38, 0.8); }
+          100% { box-shadow: 0 6px 20px rgba(220, 38, 38, 0.4); }
+        }
+        @keyframes shake {
+          0%, 100% { transform: translateX(0); }
+          25% { transform: translateX(-5px); }
+          75% { transform: translateX(5px); }
+        }
+      `}</style>
+    </div>
+  );
+};
+
+export default HealthApp;
